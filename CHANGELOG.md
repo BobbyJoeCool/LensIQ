@@ -2,6 +2,13 @@
 
 All notable changes to LensIQ are listed here. Versions follow [Semantic Versioning](https://semver.org/). Work before v1.0.0 is tracked in the [GitHub issues](https://github.com/BobbyJoeCool/LensIQ/issues?q=is%3Aissue+Phase).
 
+## [1.4.0] - 2026-12-12
+
+### Added
+
+- **Timeline views.** A new **Timeline** view draws one bar per row from a start to an end property (numbers or dates), grouped into lanes by a relation, select or text property and ordered by a number property such as a rollup. Numbers can be read as whole years, with the end year included, or as plain decimals; a blank end means ongoing. Bars take a select's option colors or hex colors from a text property, with black or white labels picked for contrast, and stack when they overlap in a lane. A text property can mark a bar's start (for example "Moved"), and **Overlays** add markers from other databases on the lanes their relations point at, such as a filled marker on the winner's lane and a hollow one on the loser's, colored by a select and filtered like a view. Lane names and the axis stay in place while the chart scrolls; hover or tap shows details, clicking a bar opens its row, and a From/To range narrows the axis and hides lanes with nothing in it. Timelines work as dashboard tiles and on a phone, and the demo has a Roadmap dashboard with one. ([#69](https://github.com/BobbyJoeCool/LensIQ/issues/69))
+- **Scripted API access.** Scripts and AI agents can manage databases, views and dashboards through the API with a Cloudflare Access service token, without a browser sign-in. `scripts/lensiq-api.mjs` is a dependency-free client for it, and every write is logged with who made it (a person's email or the token's Client ID). Setup and revoking are in the deployment guide. ([#68](https://github.com/BobbyJoeCool/LensIQ/issues/68))
+
 ## [1.3.0] - 2026-11-22
 
 ### Added

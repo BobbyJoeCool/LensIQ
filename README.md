@@ -1,6 +1,6 @@
 # LensIQ
 
-**Self-hosted dashboards for Notion:** tables, boards, charts and calendars over your Notion databases, edited in place and written straight back to Notion. React, Node, Docker.
+**Self-hosted dashboards for Notion:** tables, boards, charts, calendars and timelines over your Notion databases, edited in place and written straight back to Notion. React, Node, Docker.
 
 **[Try the live demo →](https://bobbyjoecool.github.io/LensIQ/)** (made-up sample data, runs entirely in your browser, resets on reload)
 
@@ -32,19 +32,22 @@ Notion's free plan allows one chart. LensIQ keeps Notion as the data store and a
 
 - **Edit Notion from LensIQ.** Change cells inline, or in a row panel (with Save and Cancel) on a phone, add rows, delete rows to Notion's trash, and create new select options as you type.
 - **No silent overwrites.** Before every write, the API re-reads the page; if that cell changed in Notion meanwhile, you pick which value to keep.
-- **Notion-style views.** Table, board, chart and calendar tabs on each database, each with its own filters (and/or), sorts and settings. Highlight table rows or cells by rule or color them by a status (with a legend, so the column can be hidden), color calendar events by status, and write values, percents and totals right on charts.
+- **Notion-style views.** Table, board, chart, calendar and timeline tabs on each database, each with its own filters (and/or), sorts and settings. Highlight table rows or cells by rule or color them by a status (with a legend, so the column can be hidden), color calendar events by status, and write values, percents and totals right on charts.
+- **Timelines.** Bars over time from any number or date columns, grouped into lanes by a relation or select, colored from a select or a hex-color property, with markers from other databases (games on each team's lane, milestones on each project's).
 - **Dashboards.** Any number of pages mixing views from any databases, with tiles of any width and height, in a grid that stacks to one column on a phone. The app opens on your first dashboard.
 - **Relations and files.** Linked pages show by title and edit with a searchable picker; file links always open a fresh download URL.
 - **Installable.** Add it to the iPhone home screen as an app.
 - **Backups.** Export and import every view and dashboard as JSON.
+- **Scripted access.** Scripts and AI agents can manage databases, views and dashboards through the API with a Cloudflare Access service token, using the included `scripts/lensiq-api.mjs`.
 
-> **Status: v1.3.0, released 2026-11-22.** Everything above is built, tested and running. See the [changelog](CHANGELOG.md) and the [issues](https://github.com/BobbyJoeCool/LensIQ/issues).
+> **Status: v1.4.0, released 2026-12-12.** Everything above is built, tested and running. See the [changelog](CHANGELOG.md) and the [issues](https://github.com/BobbyJoeCool/LensIQ/issues).
 
 ## How it works
 
 ```mermaid
 flowchart LR
   B["Browser<br/>React app"] --> CF["Cloudflare Access<br/>+ Tunnel"]
+  S["Scripts and agents<br/>service token"] --> CF
   CF --> APP["lensiq-app<br/>Fastify API + React build"]
   APP <--> DB[("SQLite<br/>row cache")]
   APP <--> N["Notion API"]
@@ -55,13 +58,15 @@ flowchart LR
 - Formulas and rollups come from Notion already calculated; LensIQ never re-implements Notion's math.
 - **Edits go straight to Notion.** Each edit shows on screen at once, then the API reads the page from Notion and compares the edited cell with the value you started from. If someone changed that cell in Notion meanwhile, you choose which value to keep instead of overwriting it silently. Changes to other columns don't count as conflicts.
 - **Staying in sync.** Opening a database shows the cached rows instantly and does a full reload behind them. While it stays open, LensIQ asks Notion every 60 seconds for rows edited since the last sync.
-- **Views, like Notion's.** Each database has view tabs (Table, Board, Chart) with their own filters, sorts and settings, saved in SQLite. Views store column IDs, never names, so renaming a column in Notion doesn't break them; a view that points at a deleted column says so instead of crashing. Filtering, sorting and chart math run in the browser on the cached rows, so changing a view costs no Notion requests.
+- **Views, like Notion's.** Each database has view tabs (Table, Board, Chart, Calendar, Timeline) with their own filters, sorts and settings, saved in SQLite. Views store column IDs, never names, so renaming a column in Notion doesn't break them; a view that points at a deleted column says so instead of crashing. Filtering, sorting and chart math run in the browser on the cached rows, so changing a view costs no Notion requests.
 - **Charts.** Bar (vertical, horizontal, stacked), line, area (with running totals), donut and number tiles; count, sum, average, min or max; dates grouped by day, week, month or year; split by a select. Colors come from an eight-slot palette checked for color-vision deficiency in light and dark mode, and each Notion option keeps its own color. Every chart has a "Show data" table. Values can be written on the chart (as values, percents of the whole, or both), and count and sum charts can add a total: a Total bar, the total in the middle of a donut, or above a line.
 - **Relations and files.** Relation columns show linked page titles (read from the related database on each full sync, about one request per 100 pages) and edit with a searchable picker. Notion-hosted file links expire after an hour, so file links go through the API, which reads the page again and redirects to a fresh URL.
 - **Calendar.** Rows on a month grid by any date column; drag a row to another day (ranges keep their length), or "+" to add a row on a day. Events can take the color of a status or select property. On a phone it's an agenda list.
+- **Timeline.** One bar per row from a start to an end column, numbers or dates. Numbers can be whole years (the end year included, so 1960 to 1969 is ten years) or plain decimals; a blank end means ongoing. Bars group into lanes by a relation (one lane per linked page, titled from it), select or text, ordered by a number column such as a rollup, and stack when they overlap. Colors come from a select's option colors or a text property holding hex colors, with black or white labels picked for contrast. A text property can put a marker at a bar's start, and **overlays** add point markers from other databases, placed on lanes through their relation columns (filled for one relation, hollow for another) and filtered like a view. Lane names stay on the left and the year axis on top while the chart scrolls; hover or tap shows details, and clicking a bar opens its row.
 - **Dashboards.** Any number of named pages, each a grid of views from any databases (a third, half, two thirds or full width; short, standard or tall), stacking to one column on a phone. Dashboards come first in the menu, in an order you set, and `#/` opens the first one.
 - **Rate limit.** Every Notion request goes through one limiter that spaces requests about 400 ms apart (≈2.5/s, under Notion's 3/s average). The Notion SDK retries 429 responses, honoring `Retry-After`.
 - Every `/api` request must carry a valid Cloudflare Access JWT, so the app can't be reached by going around Cloudflare.
+- **Scripts and agents** get that JWT with a Cloudflare Access service token instead of a browser sign-in. The token's secret stays with Cloudflare and the caller, never the container; it's revoked from the Zero Trust dashboard. Every write is logged with its caller (`user:<email>` or `service:<client id>`).
 - **The public demo** is the same React app built with `VITE_DEMO=1`: a small in-browser server (`web/src/demo/`) answers its `/api` calls from fictional sample data, so it needs no Notion token or backend and is published to GitHub Pages by a workflow on every push to `main`. The demo code isn't in the normal build.
 
 ## Stack
@@ -85,7 +90,7 @@ web/        React app (Vite); web/src/demo/ is the in-browser server for the pub
 shared/     TypeScript types shared by api and web (type-only)
 e2e/        Playwright end-to-end tests
 deploy/     compose.yaml, deploy.sh and the deployment runbook
-scripts/    Smoke test for the compiled server, app icon renderer
+scripts/    API client for scripts and agents, smoke test for the compiled server, app icon renderer
 docs/media/ README screenshots and animations (WebP)
 .github/    Workflow that publishes the demo to GitHub Pages
 ```
@@ -135,11 +140,25 @@ npm run build:demo   # static demo in web/dist-demo
 | `GET` | `/api/databases/:id/relations/:columnId` | Titles of a relation column's related pages: `{ available, options: [{ id, title }] }` |
 | `GET` | `/api/databases/:id/rows/:pageId/files/:columnId/:index` | Redirects to a freshly signed URL for a Notion-hosted file |
 | `GET` | `/api/views?databaseId=` | Views of a database in tab order (a default Table view is created the first time), or every view |
-| `POST` / `PATCH` / `DELETE` | `/api/views`, `/api/views/:id` | Create a view (`databaseId`, `name`, `type`, optional `config`); change its name, settings or tab position; delete it (and its dashboard tiles) |
+| `POST` / `PATCH` / `DELETE` | `/api/views`, `/api/views/:id` | Create a view (`databaseId`, `name`, `type`: `table`, `board`, `chart`, `calendar` or `timeline`, optional `config`); change its name, settings or tab position; delete it (and its dashboard tiles) |
 | `GET` / `POST` | `/api/dashboards` | List or create dashboards |
 | `GET` / `PATCH` / `DELETE` | `/api/dashboards/:id` | One dashboard; rename it, replace its tiles (`{ viewId, size, height }` in order) or move it in the menu (`position`); delete it |
 | `GET` | `/api/export` | Every view and dashboard as one JSON file |
 | `POST` | `/api/import` | Add the views and dashboards from an export (databases matched by Notion ID; others skipped) |
+
+## Scripted access
+
+Scripts and AI agents can call the API through Cloudflare Access with a **service token** instead of a browser sign-in. Set it up once ([deploy/README.md](deploy/README.md), section 12), put the values in `.env.automation` (gitignored) or the environment, then:
+
+```bash
+node scripts/lensiq-api.mjs databases                      # connected databases
+node scripts/lensiq-api.mjs database <id>                  # columns, to build a view
+node scripts/lensiq-api.mjs create-view view.json          # { databaseId, name, type, config }
+node scripts/lensiq-api.mjs create-dashboard '{"name":"League","tiles":[{"viewId":"<id>","size":"full"}]}'
+node scripts/lensiq-api.mjs help                           # every command
+```
+
+It needs only Node 22, prints the API's JSON, and exits with code 1 and the API's error message on any failure. The token has the same access as a signed-in browser.
 
 ## Deployment
 
