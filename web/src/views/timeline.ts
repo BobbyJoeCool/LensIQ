@@ -549,11 +549,16 @@ export function axisTicks(domain: { from: number; to: number }, yearAxis: boolea
     return ticks;
   }
   const step = yearAxis ? Math.max(1, niceStep(span, maxTicks)) : niceStep(span, maxTicks);
-  const first = Math.ceil(domain.from / step - 1e-9) * step;
+  // Ticks by integer index, with tolerances in steps (not absolute), and capped: a step too
+  // small to change a huge value, or a tiny range, can't loop forever or flood the axis.
+  const first = Math.ceil(domain.from / step - 1e-6);
+  const last = Math.floor(domain.to / step + 1e-6);
+  const count = Math.min(Math.max(0, last - first), 2 * Math.max(1, maxTicks));
   const ticks: { at: number; label: string }[] = [];
-  for (let at = first; at <= domain.to + 1e-9; at += step) {
-    const rounded = Math.round(at / step) * step;
-    ticks.push({ at: rounded, label: formatTick(rounded, step) });
+  for (let i = 0; i <= count; i++) {
+    const at = (first + i) * step;
+    if (ticks.length && at <= ticks[ticks.length - 1]!.at) continue; // not representable: skip
+    ticks.push({ at, label: formatTick(at, step) });
   }
   return ticks;
 }

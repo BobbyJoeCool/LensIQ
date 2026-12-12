@@ -440,6 +440,16 @@ describe('axisTicks', () => {
     expect(axisTicks({ from: 0, to: 1 }, false, 5).map((t) => t.label)).toEqual(['0', '0.2', '0.4', '0.6', '0.8', '1']);
   });
 
+  it('always ends and stays within the tick budget, even for extreme ranges', () => {
+    // 1e16 + 0.2 rounds back to 1e16: a loop that only adds the step never ends.
+    const huge = axisTicks({ from: 1e16, to: 1e16 + 2 }, false, 10);
+    expect(huge.length).toBeGreaterThan(0);
+    expect(huge.length).toBeLessThanOrEqual(21);
+    for (let i = 1; i < huge.length; i++) expect(huge[i]!.at).toBeGreaterThan(huge[i - 1]!.at);
+    // A tiny range must not get millions of ticks from a fixed tolerance.
+    expect(axisTicks({ from: 0, to: 1e-15 }, false, 5).length).toBeLessThanOrEqual(11);
+  });
+
   it('labels small decimal ticks with as many places as the step needs', () => {
     expect(axisTicks({ from: 0, to: 0.0004 }, false, 4).map((t) => t.label)).toEqual(['0', '0.0001', '0.0002', '0.0003', '0.0004']);
     expect(axisTicks({ from: 1000000, to: 1000000.0004 }, false, 4).map((t) => t.label)).toContain('1000000.0002');
