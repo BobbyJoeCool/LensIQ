@@ -94,6 +94,14 @@ function dayAfter(iso: string): number {
   return decimalYear(new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10));
 }
 
+/** The calendar day (YYYY-MM-DD) holding the instant just before a decimal year: the last day an exclusive end covers. */
+function dayBefore(value: number): string {
+  const y = Math.floor(value);
+  const start = Date.UTC(y, 0, 1);
+  const ms = Math.round(start + (value - y) * (Date.UTC(y + 1, 0, 1) - start));
+  return new Date(ms - 1).toISOString().slice(0, 10);
+}
+
 /** The decimal year a decimal year falls in, as YYYY-MM-DD (for labels). */
 export function dayOfDecimalYear(value: number): string {
   const y = Math.floor(value);
@@ -240,8 +248,17 @@ function colorOf(row: Row, column: Column | undefined): string | null {
   return null;
 }
 
+/** A number for details and spans: exact up to 12 significant digits (drops floating-point noise only). */
 function formatNumber(n: number): string {
-  return Number.isInteger(n) ? String(n) : String(Math.round(n * 1000) / 1000);
+  return String(Number(n.toPrecision(12)));
+}
+
+/** A tick label with as many decimal places as the tick step needs, without trailing zeros. */
+function formatTick(n: number, step: number): string {
+  const places = Math.min(12, Math.max(0, Math.ceil(-Math.log10(step) - 1e-9)));
+  const fixed = n.toFixed(places);
+  const text = places > 0 ? fixed.replace(/\.?0+$/, '') : fixed;
+  return text === '-0' ? '0' : text;
 }
 
 function formatDay(iso: string): string {
@@ -408,7 +425,7 @@ export function buildTimeline({ rows, columns, config, laneTitles = new Map(), o
     // A short date range snaps to whole months, so it isn't stretched to whole years.
     const monthStart = (v: number) => decimalYear(`${dayOfDecimalYear(v).slice(0, 7)}-01`);
     from = monthStart(from);
-    const last = dayOfDecimalYear(to - 1e-9);
+    const last = dayBefore(to);
     const [y, m] = last.split('-').map(Number) as [number, number];
     to = decimalYear(m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`);
   } else if (yearAxis) {
@@ -536,7 +553,7 @@ export function axisTicks(domain: { from: number; to: number }, yearAxis: boolea
   const ticks: { at: number; label: string }[] = [];
   for (let at = first; at <= domain.to + 1e-9; at += step) {
     const rounded = Math.round(at / step) * step;
-    ticks.push({ at: rounded, label: formatNumber(Math.round(rounded * 1e6) / 1e6) });
+    ticks.push({ at: rounded, label: formatTick(rounded, step) });
   }
   return ticks;
 }

@@ -284,6 +284,20 @@ describe('buildTimeline: axis range and number scale', () => {
     expect(m.lanes[0]!.rows).toBe(2);
   });
 
+  it('fits a short date axis to the month a bar ends in, also on its last day', () => {
+    const columns: Column[] = [
+      { id: 'title', name: 'Task', type: 'title' },
+      { id: 'when', name: 'When', type: 'date' },
+    ];
+    const config = { ...base, start: 'when', end: null, laneBy: null, laneOrder: null, label: [], color: null, marker: null };
+    const rows: Row[] = [{ id: 'jan31', url: '', lastEditedTime: '', cells: { title: text('jan31'), when: { kind: 'date', value: { start: '2026-01-31', end: null } } } }];
+    const m = buildTimeline({ rows, columns, config, now: NOW });
+    expect(m.domain!.from).toBe(2026);
+    expect(m.domain!.to).toBeCloseTo(decimalYear('2026-02-01'), 9);
+    const dec31 = { ...rows[0]!, cells: { ...rows[0]!.cells, when: { kind: 'date', value: { start: '2025-12-31', end: null } } as CellValue } };
+    expect(buildTimeline({ rows: [dec31], columns, config, now: NOW }).domain).toEqual({ from: decimalYear('2025-12-01'), to: 2026 });
+  });
+
   it('keeps back-to-back single days on one sub-row in a leap year', () => {
     const columns: Column[] = [
       { id: 'title', name: 'Task', type: 'title' },
@@ -424,6 +438,24 @@ describe('axisTicks', () => {
 
   it('ticks decimals on a plain number axis', () => {
     expect(axisTicks({ from: 0, to: 1 }, false, 5).map((t) => t.label)).toEqual(['0', '0.2', '0.4', '0.6', '0.8', '1']);
+  });
+
+  it('labels small decimal ticks with as many places as the step needs', () => {
+    expect(axisTicks({ from: 0, to: 0.0004 }, false, 4).map((t) => t.label)).toEqual(['0', '0.0001', '0.0002', '0.0003', '0.0004']);
+    expect(axisTicks({ from: 1000000, to: 1000000.0004 }, false, 4).map((t) => t.label)).toContain('1000000.0002');
+  });
+});
+
+describe('decimal precision', () => {
+  it('keeps small decimals exact in bar spans and marker positions', () => {
+    const columns: Column[] = [
+      { id: 'title', name: 'Item', type: 'title' },
+      { id: 'a', name: 'A', type: 'number' },
+      { id: 'b', name: 'B', type: 'number' },
+    ];
+    const rows: Row[] = [{ id: 'r', url: '', lastEditedTime: '', cells: { title: text('r'), a: num(0.00012), b: num(0.00034) } }];
+    const config = { ...base, start: 'a', end: 'b', numberScale: 'decimal' as const, laneBy: null, laneOrder: null, label: [], color: null, marker: null };
+    expect(buildTimeline({ rows, columns, config, now: NOW }).lanes[0]!.bars[0]!.span).toBe('0.00012–0.00034');
   });
 });
 
