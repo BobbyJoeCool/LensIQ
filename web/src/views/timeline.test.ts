@@ -271,6 +271,19 @@ describe('buildTimeline: axis range and number scale', () => {
     expect(nye.lanes[0]!.bars[0]!.to).toBe(2025);
   });
 
+  it('stacks coincident point bars instead of drawing one over the other', () => {
+    const columns: Column[] = [
+      { id: 'title', name: 'Item', type: 'title' },
+      { id: 'at', name: 'At', type: 'number' },
+      { id: 'group', name: 'Group', type: 'rich_text' },
+    ];
+    const point = (id: string, at: number): Row => ({ id, url: '', lastEditedTime: '', cells: { title: text(id), at: num(at), group: text('All') } });
+    const config = { ...base, start: 'at', end: 'at', numberScale: 'decimal' as const, laneBy: 'group', laneOrder: null, label: [], color: null, marker: null };
+    const m = buildTimeline({ rows: [point('a', 5), point('b', 5), point('c', 6)], columns, config, now: NOW });
+    expect(m.lanes[0]!.bars.map((b) => [b.row.id, b.sub])).toEqual([['a', 0], ['b', 1], ['c', 0]]);
+    expect(m.lanes[0]!.rows).toBe(2);
+  });
+
   it('keeps back-to-back single days on one sub-row in a leap year', () => {
     const columns: Column[] = [
       { id: 'title', name: 'Task', type: 'title' },
@@ -375,6 +388,13 @@ describe('buildTimeline: overlays', () => {
     const m = build({}, { laneTitles: new Map(), overlays: [{ overlay: { ...overlay, lanes: [{ columnId: 'winner', style: 'filled' }] }, columns: gameColumns, rows: [game('g-x', 1950, ['t-elsewhere'], [])] }] });
     expect(m.lanes.flatMap((l) => l.markers)).toEqual([]);
     expect(m.unplaced).toBe(1);
+  });
+
+  it('leaves markers that link to no lane out of the axis range', () => {
+    const plain = build();
+    const far = build({}, { overlays: [{ overlay, columns: gameColumns, rows: [game('g-2100', 2100, ['t-elsewhere'], ['t-nobody'])] }] });
+    expect(far.domain).toEqual(plain.domain);
+    expect(far.lanes.flatMap((l) => l.markers)).toEqual([]);
   });
 
   it('skips an overlay with no position column', () => {

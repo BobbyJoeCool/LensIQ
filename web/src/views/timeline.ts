@@ -392,14 +392,18 @@ export function buildTimeline({ rows, columns, config, laneTitles = new Map(), o
   }
 
   // ---- Domain ----
+  // Only markers that can land on a lane count: one linking to no lane would stretch the axis for nothing.
+  const laneKeys = new Set(drafts.flatMap((d) => d.refs.map((r) => r.key)));
+  const laneTitleSet = new Set(drafts.flatMap((d) => d.refs.map((r) => r.title.toLowerCase())));
+  const placeable = (m: MarkerDraft) => m.keys.some((k) => laneKeys.has(k.key) || (!!k.title && laneTitleSet.has(k.title.toLowerCase())));
   const positions: number[] = [];
   for (const d of drafts) positions.push(d.from, d.to);
-  for (const m of markerDrafts) positions.push(m.at);
+  for (const m of markerDrafts) if (placeable(m)) positions.push(m.at);
   if (!positions.length) return { ...empty, yearAxis, noStart, unplaced };
   const dataMax = Math.max(...positions);
   for (const d of drafts) if (d.openDecimal) d.to = Math.max(d.from, dataMax);
   let from = Math.min(...positions);
-  let to = Math.max(...drafts.map((d) => d.to), ...markerDrafts.map((m) => m.at), from);
+  let to = Math.max(...drafts.map((d) => d.to), ...markerDrafts.filter(placeable).map((m) => m.at), from);
   if (sawDate && to - from < 3) {
     // A short date range snaps to whole months, so it isn't stretched to whole years.
     const monthStart = (v: number) => decimalYear(`${dayOfDecimalYear(v).slice(0, 7)}-01`);
@@ -457,15 +461,17 @@ export function buildTimeline({ rows, columns, config, laneTitles = new Map(), o
   const result: TimelineLane[] = lanes.map((lane, laneIndex) => {
     const fallback = TIMELINE_PALETTE[laneIndex % TIMELINE_PALETTE.length]!;
     const sorted = [...lane.bars].sort((a, b) => a.from - b.from || a.to - b.to);
-    const ends: number[] = [];
+    // Each sub-row's last bar. A bar may follow one that ends where it starts, but a point
+    // bar (drawn a few pixels wide) is only followed by a bar that starts after it.
+    const slots: { end: number; point: boolean }[] = [];
     const bars: TimelineBar[] = sorted.map((d) => {
-      let sub = ends.findIndex((end) => end <= d.from + 1e-9);
-      if (sub < 0) sub = ends.length;
-      ends[sub] = d.from === d.to ? d.to + 1e-9 : d.to;
+      let sub = slots.findIndex((slot) => (slot.point ? slot.end < d.from - 1e-9 : slot.end <= d.from + 1e-9));
+      if (sub < 0) sub = slots.length;
+      slots[sub] = { end: d.to, point: d.from === d.to };
       const color = d.ownColor ?? fallback;
       return { row: d.row, laneKey: lane.key, from: d.from, to: d.to, open: d.open, label: d.label, span: d.span, marker: d.marker, color, textColor: labelColor(color), sub };
     });
-    return { key: lane.key, title: lane.title, bars, markers: [], rows: Math.max(1, ends.length) };
+    return { key: lane.key, title: lane.title, bars, markers: [], rows: Math.max(1, slots.length) };
   });
 
   // ---- Place markers on lanes: by related page / option ID, or by matching title (text and select values only) ----
