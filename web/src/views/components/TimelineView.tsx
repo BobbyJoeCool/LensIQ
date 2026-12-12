@@ -132,13 +132,29 @@ export function TimelineView({ databaseId, columns, rows, config, onOpenRow, com
     return { bx: Math.max(0, Math.min(x1, chartW - w)), bw: w };
   };
   const ticks = domain ? axisTicks(domain, model.yearAxis, Math.max(2, Math.floor(chartW / 64))) : [];
+  // Stacked markers can reach past their sub-row: a lane grows above or below to keep them inside.
+  const stacked = (config.markerOverlap ?? 'stack') === 'stack';
   const laneTops: number[] = [];
+  const laneHeights: number[] = [];
+  const laneExtraTop: number[] = [];
   let bodyH = 0;
   for (const lane of model.lanes) {
+    let top = 0;
+    let bottom = 0;
+    if (stacked) {
+      for (const m of lane.markers) {
+        const reach = ((m.stackSize - 1) / 2) * MARKER_STEP + 7; // the outermost marker's halo
+        top = Math.max(top, reach - (LANE_PAD + m.sub * SUB_H + SUB_H / 2));
+        bottom = Math.max(bottom, reach - ((lane.rows - m.sub - 1) * SUB_H + SUB_H / 2 + LANE_PAD));
+      }
+    }
+    const height = lane.rows * SUB_H + LANE_PAD * 2 + Math.ceil(top) + Math.ceil(bottom);
     laneTops.push(bodyH);
-    bodyH += lane.rows * SUB_H + LANE_PAD * 2;
+    laneExtraTop.push(Math.ceil(top));
+    laneHeights.push(height);
+    bodyH += height;
   }
-  const rowY = (laneIndex: number, sub: number) => laneTops[laneIndex]! + LANE_PAD + sub * SUB_H + (SUB_H - BAR_H) / 2;
+  const rowY = (laneIndex: number, sub: number) => laneTops[laneIndex]! + laneExtraTop[laneIndex]! + LANE_PAD + sub * SUB_H + (SUB_H - BAR_H) / 2;
 
   const showTip = (el: Element, content: ReactNode, pinned = false) => {
     const r = el.getBoundingClientRect();
@@ -234,12 +250,12 @@ export function TimelineView({ databaseId, columns, rows, config, onOpenRow, com
             <div className="flex">
               {/* Lane names: stick to the left while the chart scrolls sideways. */}
               <ul className="sticky left-0 z-10 shrink-0 border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" style={{ width: labelW }} aria-label="Lanes">
-                {model.lanes.map((lane) => (
+                {model.lanes.map((lane, li) => (
                   <li
                     key={lane.key}
                     title={lane.title}
                     className="flex items-center truncate border-b border-slate-100 px-2 text-xs font-medium dark:border-slate-800"
-                    style={{ height: lane.rows * SUB_H + LANE_PAD * 2 }}
+                    style={{ height: laneHeights[li] }}
                   >
                     <span className="truncate">{lane.title}</span>
                   </li>
@@ -259,7 +275,7 @@ export function TimelineView({ databaseId, columns, rows, config, onOpenRow, com
                   <line key={t.at} x1={x(t.at)} x2={x(t.at)} y1={0} y2={bodyH} stroke="var(--chart-grid)" />
                 ))}
                 {model.lanes.map((lane, li) => (
-                  <line key={lane.key} x1={0} x2={chartW} y1={laneTops[li]! + lane.rows * SUB_H + LANE_PAD * 2 - 0.5} y2={laneTops[li]! + lane.rows * SUB_H + LANE_PAD * 2 - 0.5} stroke="var(--chart-grid)" />
+                  <line key={lane.key} x1={0} x2={chartW} y1={laneTops[li]! + laneHeights[li]! - 0.5} y2={laneTops[li]! + laneHeights[li]! - 0.5} stroke="var(--chart-grid)" />
                 ))}
                 {model.lanes.flatMap((lane, li) =>
                   lane.bars.map((b, bi) => {

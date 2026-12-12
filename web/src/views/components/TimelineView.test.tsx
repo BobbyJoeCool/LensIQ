@@ -221,6 +221,24 @@ describe('TimelineView', () => {
       expect(a![1]).not.toBe(b![1]);
     });
 
+    it('makes the lane tall enough for a stack of five, with the lane names keeping pace', async () => {
+      const five: RowsResponse = { ...games, rows: Array.from({ length: 5 }, (_, i) => ({ ...games.rows[0]!, id: `g${i}`, cells: { ...games.rows[0]!.cells, title: text(`Game ${i}`) } })) };
+      renderTimeline({ ...config, overlays: [winners] }, vi.fn(), five);
+      await waitFor(() => expect(screen.getAllByTestId('timeline-marker')).toHaveLength(5));
+      const svg = screen.getByRole('group', { name: /^Timeline by/ });
+      const height = Number(svg.getAttribute('height'));
+      const ys = centers().map(([, y]) => y!);
+      expect(new Set(ys).size).toBe(5);
+      for (const y of ys) {
+        expect(y - 7).toBeGreaterThanOrEqual(0);
+        expect(y + 7).toBeLessThanOrEqual(height);
+      }
+      const laneHeights = within(screen.getByRole('list', { name: 'Lanes' }))
+        .getAllByRole('listitem')
+        .reduce((sum, li) => sum + parseFloat(li.style.height), 0);
+      expect(laneHeights).toBe(height);
+    });
+
     it('can put them side by side', async () => {
       renderTimeline({ ...config, overlays: [winners], markerOverlap: 'side' }, vi.fn(), twoGames);
       await waitFor(() => expect(screen.getAllByTestId('timeline-marker')).toHaveLength(2));
