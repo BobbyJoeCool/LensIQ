@@ -251,8 +251,8 @@ describe('buildTimeline: axis range and number scale', () => {
     const m = buildTimeline({ rows, columns, config, now: NOW });
     const [range, single] = m.lanes.map((l) => l.bars[0]!);
     expect(range!.from).toBe(2026);
-    expect(range!.to).toBeCloseTo(decimalYear('2026-07-02') + 1 / 365.25, 6);
-    expect(single!.to - single!.from).toBeCloseTo(1 / 365.25, 6);
+    expect(range!.to).toBeCloseTo(decimalYear('2026-07-03'), 9);
+    expect(single!.to).toBeCloseTo(decimalYear('2026-03-02'), 9);
     expect(m.yearAxis).toBe(true);
     // A short date range snaps to whole months: Jan 1 to Aug 1, 2026.
     expect(m.domain!.from).toBe(2026);
@@ -264,7 +264,26 @@ describe('buildTimeline: axis range and number scale', () => {
     // With an end column, a blank end runs to today.
     const open = buildTimeline({ rows, columns, config: { ...config, end: 'done' }, now: NOW });
     expect(open.lanes[0]!.bars[0]).toMatchObject({ open: true });
-    expect(open.lanes[0]!.bars[0]!.to).toBeCloseTo(decimalYear('2026-06-15') + 1 / 365.25, 6);
+    expect(open.lanes[0]!.bars[0]!.to).toBeCloseTo(decimalYear('2026-06-16'), 9);
+
+    // An inclusive end runs to the start of the next calendar day: a Dec 31 end stops at the new year.
+    const nye = buildTimeline({ rows: [dateRow('nye', { start: '2024-12-31', end: null }, null)], columns, config, now: NOW });
+    expect(nye.lanes[0]!.bars[0]!.to).toBe(2025);
+  });
+
+  it('keeps back-to-back single days on one sub-row in a leap year', () => {
+    const columns: Column[] = [
+      { id: 'title', name: 'Task', type: 'title' },
+      { id: 'when', name: 'When', type: 'date' },
+      { id: 'group', name: 'Group', type: 'rich_text' },
+    ];
+    const day = (id: string, start: string): Row => ({ id, url: '', lastEditedTime: '', cells: { title: text(id), when: { kind: 'date', value: { start, end: null } }, group: text('All') } });
+    const config = { ...base, start: 'when', end: null, laneBy: 'group', laneOrder: null, label: [], color: null, marker: null };
+    for (const y of ['2024', '2026']) {
+      const m = buildTimeline({ rows: [day('a', `${y}-01-01`), day('b', `${y}-01-02`)], columns, config, now: NOW });
+      expect(m.lanes).toHaveLength(1);
+      expect(m.lanes[0]!.rows).toBe(1);
+    }
   });
 });
 

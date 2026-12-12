@@ -30,7 +30,6 @@ export const NOTION_HEX: Record<NotionColor, string> = {
 /** Overlay markers with no color column. */
 export const MARKER_DEFAULT = '#44403c';
 
-const DAY = 1 / 365.25;
 const NONE_LANE = '__none';
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
@@ -87,6 +86,12 @@ export function decimalYear(iso: string): number {
   const startOfYear = Date.UTC(y, 0, 1);
   const length = Date.UTC(y + 1, 0, 1) - startOfYear;
   return y + (Date.UTC(y, m - 1, d) - startOfYear) / length;
+}
+
+/** The start of the calendar day after a date, as a decimal year: where an inclusive end stops. */
+function dayAfter(iso: string): number {
+  const [y, m, d] = toDay(iso).split('-').map(Number) as [number, number, number];
+  return decimalYear(new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10));
 }
 
 /** The decimal year a decimal year falls in, as YYYY-MM-DD (for labels). */
@@ -256,7 +261,7 @@ export function buildTimeline({ rows, columns, config, laneTitles = new Map(), o
   const labelCols = (config.label ?? []).map((id) => byId.get(id)).filter((c): c is Column => !!c);
   const titleCol = columns.find((c) => c.type === 'title');
   const whole = (config.numberScale ?? 'whole') === 'whole';
-  const nowYear = decimalYear(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`);
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
   const empty: TimelineModel = { lanes: [], domain: null, yearAxis: whole, noStart: 0, unplaced: 0 };
   if (!startCol) return { ...empty, noStart: rows.length };
@@ -284,14 +289,14 @@ export function buildTimeline({ rows, columns, config, laneTitles = new Map(), o
       from = start.value;
       if (endCol && !end) {
         open = true;
-        to = nowYear + DAY;
+        to = dayAfter(today);
         span = `${formatDay(start.start)} – present`;
       } else if (end) {
-        to = end.kind === 'date' ? decimalYear(end.end ?? end.start) + DAY : Math.round(end.value) + 1;
+        to = end.kind === 'date' ? dayAfter(end.end ?? end.start) : Math.round(end.value) + 1;
         span = `${formatDay(start.start)} – ${end.kind === 'date' ? formatDay(end.end ?? end.start) : formatNumber(Math.round(end.value))}`;
       } else {
         // No end column: a date range uses its own end; a single date is one day.
-        to = decimalYear(start.end ?? start.start) + DAY;
+        to = dayAfter(start.end ?? start.start);
         span = start.end ? `${formatDay(start.start)} – ${formatDay(start.end)}` : formatDay(start.start);
       }
     } else if (whole) {
