@@ -174,11 +174,37 @@ The demo is a static build with made-up data that runs in the visitor's browser;
 
 **[BROWSER] once:** in the GitHub repo, **Settings → Pages → Build and deployment → Source: GitHub Actions**. After that, every push to `main` runs `.github/workflows/demo.yml` (web tests, `npm run build:demo`, deploy). The demo is at `https://bobbyjoecool.github.io/LensIQ/`. A run can also be started by hand from **Actions → Demo → Run workflow**.
 
+## 12. Scripted API access with a service token (once, optional)
+
+Scripts and agents (Claude included) can call the LensIQ API without a browser sign-in by using a Cloudflare Access **service token** (#68). Cloudflare swaps the token for the same kind of signed JWT a browser gets, so the API's check is unchanged and the token never reaches the container. It can do anything a signed-in browser can, including editing Notion rows, so treat it like a password.
+
+**[BROWSER]** In Cloudflare Zero Trust:
+
+1. **Access controls → Service credentials → Service Tokens → Create Service Token**. Name it `lensiq-automation` and pick a duration. Copy the **Client ID** and **Client Secret** now: the secret is shown once.
+2. **Access controls → Applications →** the LensIQ application **→ Policies → Add a policy**: Action **Service Auth**, Include rule **Service Token** → `lensiq-automation`. Save. Leave the existing Allow policy for your email as it is.
+
+**[JANEWAY]** Put the values in `.env.automation` at the repo root (gitignored by the `.env.*` rule; never commit it):
+
+```bash
+cat > .env.automation <<'EOT'
+LENSIQ_URL=https://lensiq.bobbyjoecool.dev
+CF_ACCESS_CLIENT_ID=PASTE_CLIENT_ID
+CF_ACCESS_CLIENT_SECRET=PASTE_CLIENT_SECRET
+EOT
+chmod 600 .env.automation
+node scripts/lensiq-api.mjs databases
+```
+
+`databases` should print the connected databases as JSON. `node scripts/lensiq-api.mjs help` lists every command (views, dashboards, export and import, and a raw `request` for any other route). Every write is logged with who made it: `service:<Client ID>` for the token, `user:<email>` for a browser.
+
+**To revoke it**, delete the token (or the Service Auth policy) in Zero Trust. The script then exits with a "sign-in redirect" error instead of reaching LensIQ.
+
 ## Troubleshooting
 
 | Symptom | Fix |
 | --- | --- |
 | Container restarts; logs say `LensIQ can't start: Missing required environment variables` | Fill in the named values in `~/apps/lensiq/.env`, then `cd ~/apps/lensiq && docker compose up -d --force-recreate app`. |
+| `lensiq-api.mjs` says Cloudflare Access sent a sign-in redirect | The service token is wrong, expired or revoked, or the LensIQ application has no **Service Auth** policy that includes it (section 12). |
 | Every page shows `Missing/Invalid Cloudflare Access token` | The Access app isn't in front of the hostname, or `CF_ACCESS_AUD` / `CF_ACCESS_TEAM_DOMAIN` don't match it. |
 | "Notion couldn't find that database" | Share the database with the LensIQ connection (··· → Connections). |
 | `SQLITE_CANTOPEN` or permission errors | The container runs as uid 1000 (`node`). Make `data/` writable by it: `sudo chown -R 1000:1000 ~/apps/lensiq/data`. |
