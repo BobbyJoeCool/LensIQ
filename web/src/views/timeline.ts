@@ -198,6 +198,8 @@ interface LaneRef {
   title: string;
   /** For select lanes: the option's index in the column, to keep Notion's order. */
   rank?: number;
+  /** A related page: matched by page ID only, never by title. */
+  relation?: boolean;
 }
 
 /** The lanes a row belongs to by the lane column: one per related page, select option, or text value. */
@@ -211,7 +213,7 @@ function laneRefs(row: Row, column: Column | undefined, laneTitles: Map<string, 
   const visit = (v: CellValue | undefined) => {
     if (!v) return;
     if (v.kind === 'list') v.value.forEach(visit);
-    else if (v.kind === 'relation') v.value.forEach((id) => refs.push({ key: id, title: laneTitles.get(id) ?? 'Untitled' }));
+    else if (v.kind === 'relation') v.value.forEach((id) => refs.push({ key: id, title: laneTitles.get(id) ?? 'Untitled', relation: true }));
     else if (v.kind === 'select' && v.value) refs.push({ key: v.value.id, title: v.value.name, rank: optionRank(v.value) });
     else if (v.kind === 'multi_select') v.value.forEach((o) => refs.push({ key: o.id, title: o.name, rank: optionRank(o) }));
     else if (v.kind === 'text' && v.value.trim()) refs.push({ key: `text:${v.value.trim()}`, title: v.value.trim() });
@@ -378,7 +380,7 @@ export function buildTimeline({ rows, columns, config, laneTitles = new Map(), o
         const refs = laneRefs(row, col, new Map());
         if (!refs.length) continue;
         placedAny = true;
-        markerDrafts.push({ overlayId: overlay.id, row, at, atText, style: lane.style, role: col.name, color, colorName, label, keys: refs.map((r) => ({ key: r.key, title: r.title })) });
+        markerDrafts.push({ overlayId: overlay.id, row, at, atText, style: lane.style, role: col.name, color, colorName, label, keys: refs.map((r) => ({ key: r.key, title: r.relation ? undefined : r.title })) });
       }
       if (!placedAny) unplaced++;
     }
@@ -461,7 +463,7 @@ export function buildTimeline({ rows, columns, config, laneTitles = new Map(), o
     return { key: lane.key, title: lane.title, bars, markers: [], rows: Math.max(1, ends.length) };
   });
 
-  // ---- Place markers on lanes: by related page / option ID, or by matching title ----
+  // ---- Place markers on lanes: by related page / option ID, or by matching title (text and select values only) ----
   const laneByKey = new Map(result.map((l) => [l.key, l]));
   for (const m of markerDrafts) {
     let placed = false;

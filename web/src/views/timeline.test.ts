@@ -351,6 +351,13 @@ describe('buildTimeline: overlays', () => {
     expect(m.lanes.flatMap((l) => l.markers).map((x) => x.row.id)).not.toContain('g-1950');
   });
 
+  it('places relation markers by page ID only, never on an "Untitled" lane by title', () => {
+    // Lane titles not loaded (related database not shared): every lane is "Untitled".
+    const m = build({}, { laneTitles: new Map(), overlays: [{ overlay: { ...overlay, lanes: [{ columnId: 'winner', style: 'filled' }] }, columns: gameColumns, rows: [game('g-x', 1950, ['t-elsewhere'], [])] }] });
+    expect(m.lanes.flatMap((l) => l.markers)).toEqual([]);
+    expect(m.unplaced).toBe(1);
+  });
+
   it('skips an overlay with no position column', () => {
     const m = withGames({ at: null });
     expect(m.lanes.flatMap((l) => l.markers)).toEqual([]);

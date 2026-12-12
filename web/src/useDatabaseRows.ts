@@ -59,13 +59,14 @@ export function useDatabaseRows(id: string, { paused = false }: { paused?: boole
 
 /**
  * Rows of several other databases, read-only (timeline overlays, #69). Shares
- * the `['rows', id]` cache with useDatabaseRows, serves the cache first, then
- * asks for rows edited in Notion every 60 seconds. An ID that isn't a
- * connected database comes back as an error for that entry only.
+ * the `['rows', id]` cache with useDatabaseRows, serves the cache first, does
+ * the same one full reload per database per app open (so rows deleted in
+ * Notion drop out), then asks for rows edited in Notion every 60 seconds. An
+ * ID that isn't a connected database comes back as an error for that entry only.
  */
 export function useOtherDatabaseRows(ids: string[]) {
   const queryClient = useQueryClient();
-  return useQueries({
+  const results = useQueries({
     queries: ids.map((id) => ({
       queryKey: ['rows', id],
       queryFn: () => api.getRows(id, queryClient.getQueryData(['rows', id]) ? 'changes' : 'none'),
@@ -73,4 +74,18 @@ export function useOtherDatabaseRows(ids: string[]) {
       retry: false,
     })),
   });
+
+  const loaded = ids.filter((_, i) => results[i]?.isSuccess).join('|');
+  useEffect(() => {
+    for (const id of loaded ? loaded.split('|') : []) {
+      if (fullySynced.has(id)) continue;
+      fullySynced.add(id);
+      api.refresh(id).then(
+        (data) => queryClient.setQueryData(['rows', id], data),
+        () => {}, // the cached rows stay; the next app open tries again
+      );
+    }
+  }, [loaded, queryClient]);
+
+  return results;
 }
