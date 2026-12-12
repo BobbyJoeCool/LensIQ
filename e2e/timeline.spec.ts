@@ -90,6 +90,49 @@ test('overlay markers from another database land on the winner and loser lanes, 
   await expect(page.getByRole('tooltip')).toContainText('1950 · Winner · Final');
 });
 
+test('markers at the same spot stack by default, and can go side by side or be grouped', async ({ page, request, isMobile }) => {
+  // Two games in 1966 that the Hawks lost: both hollow markers land on the same spot of their lane.
+  await request.post('/__e2e/notion/edit', { data: { pageId: 'game-3', prop: 'Season', value: 1966 } });
+  await addErasTimeline(page);
+  await configure(page);
+  await addGamesOverlay(page);
+
+  const markers = page.getByTestId('timeline-marker');
+  await expect(markers).toHaveCount(6);
+  const final = page.getByRole('button', { name: 'League Final 1966, 1966, Loser: Riverton Hawks' });
+  const semi = page.getByRole('button', { name: 'Semifinal 1949, 1966, Loser: Riverton Hawks' });
+  const center = async (marker: typeof final) => {
+    const box = (await marker.locator('circle').nth(2).boundingBox())!;
+    return { x: Math.round(box.x), y: Math.round(box.y) };
+  };
+  const layout = async () => {
+    const [a, b] = [await center(final), await center(semi)];
+    return { sameX: a.x === b.x, sameY: a.y === b.y };
+  };
+  // Stacked (the default): same position on the axis, one above the other.
+  await expect.poll(layout).toEqual({ sameX: true, sameY: false });
+
+  const setOverlap = async (label: string) => {
+    await page.getByRole('button', { name: /^Overlays/ }).click();
+    await page.getByRole('combobox', { name: 'Markers at the same spot', exact: true }).selectOption({ label });
+    await page.keyboard.press('Escape');
+  };
+  await setOverlap('Side by side');
+  await expect.poll(layout).toEqual({ sameX: false, sameY: true });
+
+  await setOverlap('Grouped (one marker lists them all)');
+  await expect(markers).toHaveCount(5);
+  const group = page.getByRole('button', { name: '2 events at 1966: League Final 1966; Semifinal 1949: Riverton Hawks' });
+  if (isMobile) await group.tap();
+  else await group.hover();
+  await expect(page.getByRole('tooltip')).toContainText('League Final 1966');
+  await expect(page.getByRole('tooltip')).toContainText('Semifinal 1949');
+
+  await page.waitForTimeout(700); // settings save after a short pause
+  await page.reload();
+  await expect(markers).toHaveCount(5);
+});
+
 test('clicking a bar opens its row; an edit made in Notion shows after a refresh', async ({ page, request }) => {
   await addErasTimeline(page);
   await configure(page);

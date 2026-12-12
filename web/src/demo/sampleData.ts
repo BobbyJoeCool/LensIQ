@@ -307,6 +307,7 @@ export function buildSample(now = new Date()): { databases: DemoDatabase[]; view
       overlays: [
         { id: 'ov-ms', databaseId: MILESTONES_ID, at: 'date', lanes: [{ columnId: 'project', style: 'filled' }], label: ['title'], colorBy: 'type', filters: [], filterMode: 'and' },
       ],
+      markerOverlap: 'stack',
       range: { from: null, to: null },
     }),
     view('v-phases-table', PHASES_ID, 'All phases', 'table', { ...base, sorts: [{ columnId: 'start', direction: 'asc' }], hidden: ['color', 'order'] }),

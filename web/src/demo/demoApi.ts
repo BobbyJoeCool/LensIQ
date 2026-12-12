@@ -41,7 +41,7 @@ function defaultConfig(type: ViewType, columns: Column[]): ViewConfig {
   if (type === 'board') return { ...base, groupBy: first('status', 'select'), cardFields: [], hideEmptyGroups: false };
   if (type === 'calendar') return { ...base, dateColumn: first('date'), colorBy: first('status') };
   if (type === 'timeline') {
-    return { ...base, start: first('date') ?? first('number'), end: null, numberScale: 'whole', laneBy: null, laneOrder: null, label: [], color: null, marker: null, overlays: [], range: { from: null, to: null } };
+    return { ...base, start: first('date') ?? first('number'), end: null, numberScale: 'whole', laneBy: null, laneOrder: null, label: [], color: null, marker: null, overlays: [], markerOverlap: 'stack', range: { from: null, to: null } };
   }
   return { ...base, chartType: 'bar', x: first('status', 'select', 'date'), dateGrouping: 'month', aggregation: 'count', y: null, splitBy: null, horizontal: false, stacked: false, cumulative: false, sortBy: 'x', hideEmpty: false };
 }

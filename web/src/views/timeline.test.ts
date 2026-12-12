@@ -82,6 +82,7 @@ const base: TimelineConfig = {
   color: 'color',
   marker: 'marker',
   overlays: [],
+  markerOverlap: 'stack',
   range: { from: null, to: null },
 };
 
@@ -422,6 +423,18 @@ describe('buildTimeline: overlays', () => {
     const far = build({}, { overlays: [{ overlay, columns: gameColumns, rows: [game('g-2100', 2100, ['t-elsewhere'], ['t-nobody'])] }] });
     expect(far.domain).toEqual(plain.domain);
     expect(far.lanes.flatMap((l) => l.markers)).toEqual([]);
+  });
+
+  it('numbers markers at the same spot on a lane, in order, so they can be stacked or grouped', () => {
+    const extra = [...games, game('g-1966b', 1966, ['t-bears'], ['t-owls'], 'g2')];
+    const m = build({}, { overlays: [{ overlay, columns: gameColumns, rows: extra }] });
+    const bears = m.lanes.find((l) => l.title === 'Bears')!.markers.map((x) => [x.row.id, x.at, x.stackIndex, x.stackSize]);
+    expect(bears).toEqual([
+      ['g-1950', 1950.5, 0, 1],
+      ['g-1966', 1966.5, 0, 2],
+      ['g-1966b', 1966.5, 1, 2],
+      ['g-semi', 1967.5, 0, 1],
+    ]);
   });
 
   it('skips an overlay with no position column', () => {

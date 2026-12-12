@@ -353,6 +353,13 @@ export interface CalendarConfig extends ViewConfigBase {
 export type TimelineMarkerStyle = 'filled' | 'hollow';
 
 /**
+ * How overlay markers at the same spot on a lane are drawn: stacked above and
+ * below the lane's line, side by side, or grouped into one marker that lists
+ * every event.
+ */
+export type TimelineMarkerOverlap = 'stack' | 'side' | 'group';
+
+/**
  * Point markers from another database drawn on a timeline's lanes (#69). Each
  * overlay row becomes a marker at its `at` position on every lane that one of
  * its `lanes` relation columns links to; for example a game marked filled on
@@ -401,6 +408,8 @@ export interface TimelineConfig extends ViewConfigBase {
   /** Text column; when a row's value isn't empty, a marker with that text is drawn at the bar's start. */
   marker: string | null;
   overlays: TimelineOverlay[];
+  /** How overlay markers at the same spot on a lane are drawn. Older views without it stack. */
+  markerOverlap: TimelineMarkerOverlap;
   /** Axis range; a null end fits the data. */
   range: { from: number | null; to: number | null };
 }

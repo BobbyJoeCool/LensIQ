@@ -6,7 +6,7 @@ import type { CellValue, Column, Row, RowsResponse, TimelineConfig, View } from 
 import { api } from '../../api';
 import { brokenOverlays, cleanConfig, referencedColumns } from '../ViewHost';
 import { TimelineView } from './TimelineView';
-import { TimelineSettings } from './TimelineSettings';
+import { OverlaySettings, TimelineSettings } from './TimelineSettings';
 
 const columns: Column[] = [
   { id: 'title', name: 'Era', type: 'title' },
@@ -43,6 +43,7 @@ const config: TimelineConfig = {
   color: null,
   marker: 'note',
   overlays: [],
+  markerOverlap: 'stack',
   range: { from: null, to: null },
 };
 
@@ -82,7 +83,7 @@ const overlay = {
   filterMode: 'and' as const,
 };
 
-function renderTimeline(c: TimelineConfig = config, onOpenRow = vi.fn()) {
+function renderTimeline(c: TimelineConfig = config, onOpenRow = vi.fn(), gameData: RowsResponse = games) {
   vi.spyOn(api, 'relationOptions').mockResolvedValue({
     available: true,
     options: [
@@ -91,7 +92,7 @@ function renderTimeline(c: TimelineConfig = config, onOpenRow = vi.fn()) {
     ],
   });
   vi.spyOn(api, 'getRows').mockImplementation(async (id) => {
-    if (id === 'games') return games;
+    if (id === 'games') return gameData;
     throw new Error('No connected database with that ID.');
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -199,6 +200,47 @@ describe('TimelineView', () => {
     expect(screen.getByRole('tooltip')).toHaveTextContent('1950 · Winner');
   });
 
+  describe('markers at the same spot', () => {
+    // Two 1950 games won by the Hawks: both markers land on the same spot of the Hawks lane.
+    const twoGames: RowsResponse = {
+      ...games,
+      rows: [games.rows[0]!, { ...games.rows[0]!, id: 'g2', cells: { ...games.rows[0]!.cells, title: text('Cup 1950') } }],
+    };
+    const winners = { ...overlay, lanes: [{ columnId: 'winner', style: 'filled' as const }] };
+    const centers = () =>
+      screen.getAllByTestId('timeline-marker').map((m) => {
+        const dot = m.querySelectorAll('circle')[2]!;
+        return [Number(dot.getAttribute('cx')), Number(dot.getAttribute('cy'))];
+      });
+
+    it('stacks them vertically by default', async () => {
+      renderTimeline({ ...config, overlays: [winners] }, vi.fn(), twoGames);
+      await waitFor(() => expect(screen.getAllByTestId('timeline-marker')).toHaveLength(2));
+      const [a, b] = centers();
+      expect(a![0]).toBe(b![0]);
+      expect(a![1]).not.toBe(b![1]);
+    });
+
+    it('can put them side by side', async () => {
+      renderTimeline({ ...config, overlays: [winners], markerOverlap: 'side' }, vi.fn(), twoGames);
+      await waitFor(() => expect(screen.getAllByTestId('timeline-marker')).toHaveLength(2));
+      const [a, b] = centers();
+      expect(a![1]).toBe(b![1]);
+      expect(a![0]).not.toBe(b![0]);
+    });
+
+    it('can group them into one marker that lists every event', async () => {
+      renderTimeline({ ...config, overlays: [winners], markerOverlap: 'group' }, vi.fn(), twoGames);
+      await waitFor(() => expect(screen.getAllByTestId('timeline-marker')).toHaveLength(1));
+      const marker = screen.getByTestId('timeline-marker');
+      expect(marker).toHaveAttribute('aria-label', '2 events at 1950: Final 1950; Cup 1950: Hawks');
+      expect(within(marker).getByText('2')).toBeInTheDocument();
+      await userEvent.click(marker);
+      expect(screen.getByRole('tooltip')).toHaveTextContent('Final 1950');
+      expect(screen.getByRole('tooltip')).toHaveTextContent('Cup 1950');
+    });
+  });
+
   it('says when an overlay database is not connected', async () => {
     renderTimeline({ ...config, overlays: [{ ...overlay, databaseId: 'gone' }] });
     expect(await screen.findByText(/An overlay’s database isn’t connected/)).toBeInTheDocument();
@@ -229,6 +271,31 @@ describe('TimelineSettings', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'Era' }));
     // The parent never re-rendered with the new settings: each change still builds on the one before.
     expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ numberScale: 'decimal', range: { from: 1950, to: null }, label: ['title'] }));
+  });
+});
+
+describe('OverlaySettings', () => {
+  it('sets how markers at the same spot are drawn, once there is an overlay', async () => {
+    vi.spyOn(api, 'listDatabases').mockResolvedValue([]);
+    vi.spyOn(api, 'getRows').mockResolvedValue(games);
+    const onChange = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <OverlaySettings databaseId="eras" config={config} onChange={onChange} />
+      </QueryClientProvider>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Overlays' }));
+    expect(screen.queryByLabelText('Markers at the same spot')).toBeNull();
+    rerender(
+      <QueryClientProvider client={client}>
+        <OverlaySettings databaseId="eras" config={{ ...config, overlays: [overlay] }} onChange={onChange} />
+      </QueryClientProvider>,
+    );
+    const select = screen.getByLabelText('Markers at the same spot');
+    expect(select).toHaveValue('stack');
+    await userEvent.selectOptions(select, 'group');
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ markerOverlap: 'group', overlays: [overlay] }));
   });
 });
 

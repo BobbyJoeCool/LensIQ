@@ -11,6 +11,8 @@ const AXIS_H = 28;
 const SUB_H = 24;
 const BAR_H = 18;
 const LANE_PAD = 4;
+/** Distance between the centers of markers that share a spot (stacked or side by side). */
+const MARKER_STEP = 12;
 /** Narrowest a year may be drawn; past this the chart scrolls sideways. */
 const MIN_PX_PER_YEAR = 9;
 /** Narrowest a year may be drawn when the whole range is under three years. */
@@ -167,6 +169,22 @@ export function TimelineView({ databaseId, columns, rows, config, onOpenRow, com
       </span>
     </>
   );
+  const groupTip = (members: TimelineMarker[]) => (
+    <>
+      <span className="block text-slate-300">
+        {members.length} events · {members[0]!.atText}
+      </span>
+      {members.map((m) => (
+        <span key={`${m.overlayId}:${m.row.id}:${m.role}`} className="mt-1 block">
+          <span className="block font-semibold">{m.label}</span>
+          {(overlayInfo.get(m.overlayId)?.roles || m.colorName) && (
+            <span className="block">{[overlayInfo.get(m.overlayId)?.roles ? m.role : null, m.colorName].filter(Boolean).join(' · ')}</span>
+          )}
+        </span>
+      ))}
+    </>
+  );
+  const overlap = config.markerOverlap ?? 'stack';
 
   // Legend: each overlay relation's marker style (● Winner, ○ Loser, or the overlay's name),
   // each marker color in use (● Launch), and the bar start marker.
@@ -277,17 +295,29 @@ export function TimelineView({ databaseId, columns, rows, config, onOpenRow, com
                     );
                   }),
                 )}
-                {model.lanes.flatMap((lane, li) =>
-                  lane.markers.map((m, mi) => {
-                    const cx = x(m.at);
-                    const cy = rowY(li, m.sub) + BAR_H / 2;
-                    const open = () => showTip(document.querySelector(`[data-marker-id="${uid}-${li}-${mi}"]`) ?? document.body, markerTip(m), true);
+                {model.lanes.flatMap((lane, li) => {
+                  // Markers at the same spot: stacked, side by side, or one grouped marker listing them all.
+                  const spots = new Map<string, TimelineMarker[]>();
+                  for (const m of lane.markers) spots.set(`${m.at}:${m.sub}`, [...(spots.get(`${m.at}:${m.sub}`) ?? []), m]);
+                  return lane.markers.map((m, mi) => {
+                    if (overlap === 'group' && m.stackIndex > 0) return null;
+                    const members = overlap === 'group' ? spots.get(`${m.at}:${m.sub}`)! : [m];
+                    const shared = m.stackSize > 1 && overlap !== 'group';
+                    const shift = shared ? (m.stackIndex - (m.stackSize - 1) / 2) * MARKER_STEP : 0;
+                    const cx = x(m.at) + (overlap === 'side' ? shift : 0);
+                    const cy = rowY(li, m.sub) + BAR_H / 2 + (overlap === 'stack' ? shift : 0);
+                    const content = members.length > 1 ? groupTip(members) : markerTip(m);
+                    const label =
+                      members.length > 1
+                        ? `${members.length} events at ${m.atText}: ${members.map((g) => g.label).join('; ')}: ${lane.title}`
+                        : `${m.label}, ${m.atText}, ${m.role}: ${lane.title}`;
+                    const open = () => showTip(document.querySelector(`[data-marker-id="${uid}-${li}-${mi}"]`) ?? document.body, content, true);
                     return (
                       <g
                         key={`${lane.key}:${m.overlayId}:${m.row.id}:${m.style}:${m.role}`}
                         role="button"
                         tabIndex={0}
-                        aria-label={`${m.label}, ${m.atText}, ${m.role}: ${lane.title}`}
+                        aria-label={label}
                         data-timeline-marker
                         data-marker-id={`${uid}-${li}-${mi}`}
                         data-testid="timeline-marker"
@@ -295,13 +325,13 @@ export function TimelineView({ databaseId, columns, rows, config, onOpenRow, com
                         className="cursor-pointer outline-none"
                         onClick={open}
                         onKeyDown={(e) => activate(e, open)}
-                        onMouseEnter={(e) => showTip(e.currentTarget, markerTip(m))}
+                        onMouseEnter={(e) => showTip(e.currentTarget, content)}
                         onMouseLeave={hideTip}
-                        onFocus={(e) => showTip(e.currentTarget, markerTip(m))}
+                        onFocus={(e) => showTip(e.currentTarget, content)}
                         onBlur={hideTip}
                       >
-                        {/* A larger invisible target makes small markers easy to tap. */}
-                        <circle cx={cx} cy={cy} r={11} fill="transparent" />
+                        {/* A larger invisible target makes small markers easy to tap; markers sharing a spot keep to their own. */}
+                        <circle cx={cx} cy={cy} r={shared ? MARKER_STEP / 2 : 11} fill="transparent" />
                         {/* A light halo and a dark rim keep markers visible on any bar color. */}
                         <circle cx={cx} cy={cy} r={7} fill="var(--chart-surface)" stroke="var(--chart-total)" strokeWidth={1} />
                         <circle
@@ -312,10 +342,18 @@ export function TimelineView({ databaseId, columns, rows, config, onOpenRow, com
                           stroke={m.color === MARKER_DEFAULT ? 'var(--chart-total)' : m.color}
                           strokeWidth={m.style === 'filled' ? 0 : 2}
                         />
+                        {members.length > 1 && (
+                          <g pointerEvents="none">
+                            <circle cx={cx + 7} cy={cy - 7} r={6} fill="var(--chart-total)" stroke="var(--chart-surface)" strokeWidth={1} />
+                            <text x={cx + 7} y={cy - 7} textAnchor="middle" dominantBaseline="central" fontSize={9} fontWeight={600} fill="var(--chart-surface)">
+                              {members.length}
+                            </text>
+                          </g>
+                        )}
                       </g>
                     );
-                  }),
-                )}
+                  });
+                })}
               </svg>
             </div>
           </div>

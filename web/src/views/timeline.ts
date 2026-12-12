@@ -167,6 +167,10 @@ export interface TimelineMarker {
   label: string;
   /** Sub-row it's drawn on: the bar it falls on, or the first. */
   sub: number;
+  /** Its place (from 0) among the markers at exactly the same spot on this lane and sub-row. */
+  stackIndex: number;
+  /** How many markers share that spot (1 when it's alone). */
+  stackSize: number;
 }
 
 export interface TimelineLane {
@@ -367,7 +371,7 @@ export function buildTimeline({ rows, columns, config, laneTitles = new Map(), o
   const yearAxis = sawDate || (sawNumber && whole);
 
   // ---- Overlay markers (positions first; lanes are matched once lanes exist) ----
-  type MarkerDraft = Omit<TimelineMarker, 'sub' | 'laneKey'> & { keys: { key: string; title?: string }[] };
+  type MarkerDraft = Omit<TimelineMarker, 'sub' | 'laneKey' | 'stackIndex' | 'stackSize'> & { keys: { key: string; title?: string }[] };
   const markerDrafts: MarkerDraft[] = [];
   let unplaced = 0;
   for (const { overlay, columns: oCols, rows: oRows } of overlays) {
@@ -501,13 +505,21 @@ export function buildTimeline({ rows, columns, config, laneTitles = new Map(), o
         if (!lane) continue;
         const onBar = lane.bars.find((b) => m.at >= b.from && m.at < b.to);
         const { keys: _keys, ...rest } = m;
-        lane.markers.push({ ...rest, laneKey: lane.key, sub: onBar?.sub ?? 0 });
+        lane.markers.push({ ...rest, laneKey: lane.key, sub: onBar?.sub ?? 0, stackIndex: 0, stackSize: 1 });
         placed = true;
       }
     }
     if (!placed) unplaced++;
   }
-  for (const lane of result) lane.markers.sort((a, b) => a.at - b.at);
+  for (const lane of result) {
+    lane.markers.sort((a, b) => a.at - b.at); // stable: same-spot markers keep overlay and row order
+    const spots = new Map<string, TimelineMarker[]>();
+    for (const m of lane.markers) {
+      const key = `${m.at}:${m.sub}`;
+      spots.set(key, [...(spots.get(key) ?? []), m]);
+    }
+    for (const group of spots.values()) group.forEach((m, i) => ((m.stackIndex = i), (m.stackSize = group.length)));
+  }
 
   return { lanes: result, domain, yearAxis, noStart, unplaced };
 }

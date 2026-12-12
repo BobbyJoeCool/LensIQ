@@ -185,6 +185,7 @@ describe('timeline views (#69)', () => {
       color: null,
       marker: null,
       overlays: [],
+      markerOverlap: 'stack',
       range: { from: null, to: null },
     });
   });
@@ -197,10 +198,13 @@ describe('timeline views (#69)', () => {
 
   it('saves overlays and a whole-number or decimal axis', async () => {
     const view = (await createView({ databaseId: DS, name: 'Timeline', type: 'timeline' })).json<View>();
-    const config = { ...view.config, numberScale: 'decimal', laneBy: 'stat', label: ['title', 'role'], overlays: [overlay], range: { from: 1950, to: null } };
+    const config = { ...view.config, numberScale: 'decimal', laneBy: 'stat', label: ['title', 'role'], overlays: [overlay], markerOverlap: 'group', range: { from: 1950, to: null } };
     const res = await app.inject({ method: 'PATCH', url: `/api/views/${view.id}`, payload: { config } });
     expect(res.statusCode).toBe(200);
-    expect(res.json<View>().config).toMatchObject({ numberScale: 'decimal', laneBy: 'stat', overlays: [overlay], range: { from: 1950, to: null } });
+    expect(res.json<View>().config).toMatchObject({ numberScale: 'decimal', laneBy: 'stat', overlays: [overlay], markerOverlap: 'group', range: { from: 1950, to: null } });
+    // Views saved before the setting existed still save without it.
+    const { markerOverlap: _drop, ...older } = config;
+    expect((await app.inject({ method: 'PATCH', url: `/api/views/${view.id}`, payload: { config: older } })).statusCode).toBe(200);
   });
 
   it('keeps existing views when an older database is upgraded to allow timelines', () => {
@@ -231,6 +235,7 @@ describe('timeline views (#69)', () => {
       ['overlay without filters', { ...base, overlays: [{ ...overlay, filters: undefined }] }],
       ['too many overlays', { ...base, overlays: Array.from({ length: 11 }, (_, i) => ({ ...overlay, id: `o${i}` })) }],
       ['unknown number scale', { ...base, numberScale: 'roman' }],
+      ['unknown marker overlap', { ...base, markerOverlap: 'scatter' }],
       ['range with text', { ...base, range: { from: 'then', to: null } }],
       ['start not a column ID', { ...base, start: 5 }],
     ];

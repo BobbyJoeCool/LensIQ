@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { Column, Row, TimelineConfig, TimelineMarkerStyle, TimelineOverlay } from '@lensiq/shared';
+import type { Column, Row, TimelineConfig, TimelineMarkerStyle, TimelineOverlay, TimelineMarkerOverlap } from '@lensiq/shared';
 import { api } from '../../api';
 import { Field, Popover, SelectField, Toggle, fieldClass, smallButton } from '../../components/ui';
 import { useOtherDatabaseRows } from '../../useDatabaseRows';
@@ -140,6 +140,11 @@ export function OverlaySettings({ databaseId, config, onChange }: { databaseId: 
     latest.set(next);
     onChange(next);
   };
+  const setOverlap = (markerOverlap: TimelineMarkerOverlap) => {
+    const next = { ...latest.get(), markerOverlap };
+    latest.set(next);
+    onChange(next);
+  };
   const add = () => {
     const other = databases.data?.find((d) => d.id !== databaseId) ?? databases.data?.[0];
     if (!other) return;
@@ -150,6 +155,18 @@ export function OverlaySettings({ databaseId, config, onChange }: { databaseId: 
       {() => (
         <div className="space-y-3" aria-label="Overlays">
           {overlays.length === 0 && <p className="text-slate-500">Overlays add markers from another database, such as games on each team's lane, through its relation properties.</p>}
+          {overlays.length > 0 && (
+            <SelectField
+              label="Markers at the same spot"
+              value={config.markerOverlap ?? 'stack'}
+              options={[
+                { value: 'stack', label: 'Stacked' },
+                { value: 'side', label: 'Side by side' },
+                { value: 'group', label: 'Grouped (one marker lists them all)' },
+              ]}
+              onChange={(v) => setOverlap((v ?? 'stack') as TimelineMarkerOverlap)}
+            />
+          )}
           {overlays.map((o, i) => (
             <OverlayEditor
               key={o.id}

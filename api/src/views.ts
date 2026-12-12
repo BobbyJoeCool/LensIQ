@@ -47,6 +47,7 @@ export function defaultConfig(type: ViewType, schema: Schema): ViewConfig {
       color: null,
       marker: null,
       overlays: [],
+      markerOverlap: 'stack',
       range: { from: null, to: null },
     } satisfies TimelineConfig;
   }
@@ -95,6 +96,7 @@ function checkTimeline(c: Record<string, unknown>, fail: (why: string) => never)
     if (!isColumnRef(c[key])) fail(`${key} must be a column ID or null`);
   }
   if (c.numberScale !== undefined && c.numberScale !== 'whole' && c.numberScale !== 'decimal') fail('numberScale must be "whole" or "decimal"');
+  if (c.markerOverlap !== undefined && !['stack', 'side', 'group'].includes(c.markerOverlap as string)) fail('markerOverlap must be "stack", "side" or "group"');
   if (!isList(c.label) || !c.label.every((x) => typeof x === 'string')) fail('label must be a list of column IDs');
   if (c.range !== undefined && (!isObject(c.range) || !isBound(c.range.from) || !isBound(c.range.to))) fail('range must be { from, to } with numbers or null');
   if (!isList(c.overlays)) fail('overlays must be a list');
