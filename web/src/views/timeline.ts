@@ -482,7 +482,7 @@ export function buildTimeline({ rows, columns, config, laneTitles = new Map(), o
     // bar (drawn a few pixels wide) is only followed by a bar that starts after it.
     const slots: { end: number; point: boolean }[] = [];
     const bars: TimelineBar[] = sorted.map((d) => {
-      let sub = slots.findIndex((slot) => (slot.point ? slot.end < d.from - 1e-9 : slot.end <= d.from + 1e-9));
+      let sub = slots.findIndex((slot) => (slot.point ? slot.end < d.from : slot.end <= d.from)); // exact: no tolerance to swamp tiny values
       if (sub < 0) sub = slots.length;
       slots[sub] = { end: d.to, point: d.from === d.to };
       const color = d.ownColor ?? fallback;

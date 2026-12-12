@@ -298,6 +298,19 @@ describe('buildTimeline: axis range and number scale', () => {
     expect(buildTimeline({ rows: [dec31], columns, config, now: NOW }).domain).toEqual({ from: decimalYear('2025-12-01'), to: 2026 });
   });
 
+  it('stacks overlapping bars at any scale, even with values far below 1e-9', () => {
+    const columns: Column[] = [
+      { id: 'title', name: 'Item', type: 'title' },
+      { id: 'a', name: 'A', type: 'number' },
+      { id: 'b', name: 'B', type: 'number' },
+      { id: 'group', name: 'Group', type: 'rich_text' },
+    ];
+    const bar = (id: string, a: number, b: number): Row => ({ id, url: '', lastEditedTime: '', cells: { title: text(id), a: num(a), b: num(b), group: text('All') } });
+    const config = { ...base, start: 'a', end: 'b', numberScale: 'decimal' as const, laneBy: 'group', laneOrder: null, label: [], color: null, marker: null };
+    const m = buildTimeline({ rows: [bar('wide', 0, 4e-10), bar('inner', 1e-10, 3e-10), bar('after', 4e-10, 5e-10)], columns, config, now: NOW });
+    expect(m.lanes[0]!.bars.map((x) => [x.row.id, x.sub])).toEqual([['wide', 0], ['inner', 1], ['after', 0]]);
+  });
+
   it('keeps back-to-back single days on one sub-row in a leap year', () => {
     const columns: Column[] = [
       { id: 'title', name: 'Task', type: 'title' },

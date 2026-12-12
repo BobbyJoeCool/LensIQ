@@ -122,6 +122,26 @@ describe('TimelineView', () => {
     expect(screen.getByText('1 row has no Start Year.')).toBeInTheDocument();
   });
 
+  it('keeps a point bar at the end of the axis inside the chart', async () => {
+    const points = [row('p1', 'Five', 5, 5, 't1'), row('p2', 'Six', 6, 6, 't1')];
+    vi.spyOn(api, 'relationOptions').mockResolvedValue({ available: true, options: [{ id: 't1', title: 'Hawks' }] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <TimelineView databaseId="eras" columns={columns} rows={points} config={{ ...config, numberScale: 'decimal', marker: null }} onOpenRow={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    const bars = await screen.findAllByTestId('timeline-bar');
+    expect(bars).toHaveLength(2);
+    for (const bar of bars) {
+      const rect = bar.querySelector('rect')!;
+      const chartW = Number(bar.closest('svg')!.getAttribute('width'));
+      const x = Number(rect.getAttribute('x'));
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(x + Number(rect.getAttribute('width'))).toBeLessThanOrEqual(chartW);
+    }
+  });
+
   it('opens a row when its bar is clicked or activated with the keyboard', async () => {
     const onOpenRow = renderTimeline();
     await lanesLoaded();

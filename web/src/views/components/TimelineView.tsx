@@ -237,8 +237,9 @@ export function TimelineView({ databaseId, columns, rows, config, onOpenRow, com
                 ))}
                 {model.lanes.flatMap((lane, li) =>
                   lane.bars.map((b, bi) => {
-                    const bx = x(b.from);
-                    const bw = Math.max(3, x(b.to) - bx - 1);
+                    const bw = Math.max(3, x(b.to) - x(b.from) - 1);
+                    // A point bar at the axis end would start at the right edge: keep it inside, clickable.
+                    const bx = Math.max(0, Math.min(x(b.from), chartW - bw));
                     const by = rowY(li, b.sub);
                     return (
                       <g
