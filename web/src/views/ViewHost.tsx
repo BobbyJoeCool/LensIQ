@@ -1,21 +1,24 @@
 import { Suspense, lazy, useState } from 'react';
-import type { BoardConfig, CalendarConfig, CellValue, ChartConfig, Column, TableConfig, View, ViewConfig } from '@lensiq/shared';
+import type { BoardConfig, CalendarConfig, CellValue, ChartConfig, Column, TableConfig, TimelineConfig, View, ViewConfig } from '@lensiq/shared';
 import { CellContext } from '../cellContext';
 import { ConflictDialog } from '../components/ConflictDialog';
 import { DatabaseTable } from '../components/DatabaseTable';
 import { RowPanel, type PanelState } from '../components/RowPanel';
 import { useDatabaseEditing } from '../editing/useDatabaseEditing';
 import { useIsDesktop } from '../hooks';
-import { useDatabaseRows } from '../useDatabaseRows';
+import { useDatabaseRows, useOtherDatabaseRows } from '../useDatabaseRows';
 import { BoardView } from './components/BoardView';
 import { CalendarView } from './components/CalendarView';
 import { FilterMenu } from './components/FilterMenu';
 import { BoardSettings, CalendarSettings, ChartSettings, PropertiesMenu } from './components/SettingsMenus';
 import { HighlightMenu } from './components/HighlightMenu';
+import { OverlaySettings, TimelineSettings } from './components/TimelineSettings';
+import { TimelineView } from './components/TimelineView';
 import { SortMenu } from './components/SortMenu';
 import { Chip } from '../components/cells/Cell';
 import { cleanHighlights, colorByColumn, highlightColumns, legendOptions } from './highlight';
 import { applyQuery } from './query';
+import { cleanOverlay, cleanTimeline, overlayColumns, timelineColumns } from './timeline';
 import { useViewActions } from './useViews';
 
 /** Recharts is large: load it only when a chart is on screen. */
@@ -39,11 +42,25 @@ export function referencedColumns(view: View): string[] {
     const c = view.config as ChartConfig;
     return [c.chartType !== 'stat' ? c.x : null, c.aggregation !== 'count' ? c.y : null, c.splitBy].filter((x): x is string => !!x);
   }
+  if (view.type === 'timeline') return timelineColumns(view.config as TimelineConfig);
   return [];
 }
 
-/** Removes every reference to columns that no longer exist. */
-export function cleanConfig(view: View, columns: Column[]): ViewConfig {
+/** Columns of each loaded overlay database, by data source ID (#69). */
+export type OverlayColumns = Map<string, Column[]>;
+
+/** Timeline overlays that point at columns missing from their (loaded) database. */
+export function brokenOverlays(config: TimelineConfig, overlayCols: OverlayColumns): string[] {
+  return (config.overlays ?? []).flatMap((o) => {
+    const cols = overlayCols.get(o.databaseId);
+    if (!cols) return [];
+    const ok = new Set(cols.map((c) => c.id));
+    return overlayColumns(o).some((id) => !ok.has(id)) ? [o.id] : [];
+  });
+}
+
+/** Removes every reference to columns that no longer exist (in a timeline's overlay databases too, when loaded). */
+export function cleanConfig(view: View, columns: Column[], overlayCols: OverlayColumns = new Map()): ViewConfig {
   const ok = new Set(columns.map((c) => c.id));
   const base = {
     ...view.config,
@@ -62,6 +79,16 @@ export function cleanConfig(view: View, columns: Column[]): ViewConfig {
   if (view.type === 'board') {
     const c = base as BoardConfig;
     return { ...c, groupBy: c.groupBy && ok.has(c.groupBy) ? c.groupBy : null, cardFields: c.cardFields.filter((id) => ok.has(id)) };
+  }
+  if (view.type === 'timeline') {
+    const c = cleanTimeline(base as TimelineConfig, ok);
+    return {
+      ...c,
+      overlays: (c.overlays ?? []).map((o) => {
+        const cols = overlayCols.get(o.databaseId);
+        return cols ? cleanOverlay(o, new Set(cols.map((x) => x.id))) : o;
+      }),
+    };
   }
   if (view.type === 'calendar') {
     const c = base as CalendarConfig;
@@ -87,6 +114,13 @@ export function ViewHost({ view, compact = false }: { view: View; compact?: bool
   const actions = useViewActions(view.databaseId);
   const isDesktop = useIsDesktop();
   const [panel, setPanel] = useState<PanelState | null>(null);
+  const overlayIds = view.type === 'timeline' ? ((view.config as TimelineConfig).overlays ?? []).map((o) => o.databaseId) : [];
+  const overlayQueries = useOtherDatabaseRows(overlayIds);
+  const overlayCols: OverlayColumns = new Map();
+  overlayIds.forEach((id, i) => {
+    const data = overlayQueries[i]?.data;
+    if (data) overlayCols.set(id, data.database.schema.columns);
+  });
 
   if (rowsQuery.isPending) return <p className="p-4 text-sm text-slate-500">Loading…</p>;
   if (rowsQuery.isError) {
@@ -102,7 +136,9 @@ export function ViewHost({ view, compact = false }: { view: View; compact?: bool
   const config = view.config;
   const { rows, missing } = applyQuery(allRows, columns, config);
   const columnIds = new Set(columns.map((c) => c.id));
-  const broken = [...new Set([...missing, ...referencedColumns(view).filter((id) => !columnIds.has(id))])];
+  const broken = [
+    ...new Set([...missing, ...referencedColumns(view).filter((id) => !columnIds.has(id)), ...(view.type === 'timeline' ? brokenOverlays(config as TimelineConfig, overlayCols) : [])]),
+  ];
   const setConfig = (c: ViewConfig) => actions.update(view.id, { config: c });
   const panelRow = panel?.mode === 'edit' ? allRows.find((r) => r.id === panel.rowId) : undefined;
   const openRow = (rowId: string) => setPanel({ mode: 'edit', rowId });
@@ -116,7 +152,7 @@ export function ViewHost({ view, compact = false }: { view: View; compact?: bool
       {!compact && (
         <div className="flex flex-wrap items-center gap-1" role="toolbar" aria-label="View options">
           <FilterMenu columns={columns} rows={allRows} filters={config.filters} filterMode={config.filterMode} onChange={(filters, filterMode) => setConfig({ ...config, filters, filterMode })} />
-          {(view.type === 'table' || view.type === 'board') && <SortMenu columns={columns} sorts={config.sorts} onChange={(sorts) => setConfig({ ...config, sorts })} />}
+          {(view.type === 'table' || view.type === 'board' || view.type === 'timeline') && <SortMenu columns={columns} sorts={config.sorts} onChange={(sorts) => setConfig({ ...config, sorts })} />}
           {view.type === 'table' && <PropertiesMenu columns={columns} config={config as TableConfig} onChange={setConfig} />}
           {view.type === 'table' && (
             <HighlightMenu
@@ -131,6 +167,8 @@ export function ViewHost({ view, compact = false }: { view: View; compact?: bool
           {view.type === 'board' && <BoardSettings columns={columns} config={config as BoardConfig} onChange={setConfig} />}
           {view.type === 'chart' && <ChartSettings columns={columns} rows={allRows} config={config as ChartConfig} onChange={setConfig} />}
           {view.type === 'calendar' && <CalendarSettings columns={columns} config={config as CalendarConfig} onChange={setConfig} />}
+          {view.type === 'timeline' && <TimelineSettings columns={columns} rows={allRows} config={config as TimelineConfig} onChange={setConfig} />}
+          {view.type === 'timeline' && <OverlaySettings databaseId={view.databaseId} config={config as TimelineConfig} onChange={setConfig} />}
           <span className="ml-auto text-xs text-slate-500" data-testid="view-count">
             {rows.length === allRows.length ? `${rows.length} rows` : `${rows.length} of ${allRows.length} rows`}
           </span>
@@ -145,7 +183,7 @@ export function ViewHost({ view, compact = false }: { view: View; compact?: bool
         <p role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
           <span>This view uses a property that was deleted in Notion. Those settings are ignored.</span>
           {!compact && (
-            <button type="button" className="rounded px-2 py-1 text-xs font-medium underline" onClick={() => setConfig(cleanConfig(view, columns))}>
+            <button type="button" className="rounded px-2 py-1 text-xs font-medium underline" onClick={() => setConfig(cleanConfig(view, columns, overlayCols))}>
               Remove them
             </button>
           )}
@@ -183,6 +221,7 @@ export function ViewHost({ view, compact = false }: { view: View; compact?: bool
         />
       )}
       {view.type === 'calendar' && <CalendarView columns={columns} rows={rows} config={config as CalendarConfig} editing={editing} onOpenRow={openRow} onCreate={create} compact={compact} />}
+      {view.type === 'timeline' && <TimelineView databaseId={view.databaseId} columns={columns} rows={rows} config={config as TimelineConfig} onOpenRow={openRow} compact={compact} />}
       {view.type === 'board' && <BoardView columns={columns} rows={rows} config={config as BoardConfig} editing={editing} onOpenRow={openRow} onCreate={create} compact={compact} />}
       {view.type === 'chart' && (
         <Suspense fallback={<p className="p-4 text-sm text-slate-500">Loading chart…</p>}>

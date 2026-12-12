@@ -9,7 +9,7 @@ import type {
 } from '@lensiq/shared';
 import { AppError } from './errors.js';
 import type { Store } from './store.js';
-import { DashboardRepo, ViewRepo, defaultConfig } from './views.js';
+import { DashboardRepo, VIEW_TYPES, ViewRepo, defaultConfig } from './views.js';
 
 type IdParams = { Params: { id: string } };
 
@@ -45,7 +45,7 @@ export function registerViewRoutes(app: FastifyInstance, store: Store): void {
           properties: {
             databaseId: { type: 'string', minLength: 1 },
             name: { type: 'string' },
-            type: { type: 'string', enum: ['table', 'board', 'chart', 'calendar'] },
+            type: { type: 'string', enum: [...VIEW_TYPES] },
             config: { type: 'object' },
           },
         },

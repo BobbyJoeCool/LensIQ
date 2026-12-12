@@ -1,0 +1,207 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { CellValue, Column, Row, RowsResponse, TimelineConfig, View } from '@lensiq/shared';
+import { api } from '../../api';
+import { brokenOverlays, cleanConfig, referencedColumns } from '../ViewHost';
+import { TimelineView } from './TimelineView';
+import { TimelineSettings } from './TimelineSettings';
+
+const columns: Column[] = [
+  { id: 'title', name: 'Era', type: 'title' },
+  { id: 'start', name: 'Start Year', type: 'number' },
+  { id: 'end', name: 'End Year', type: 'number' },
+  { id: 'team', name: 'Team', type: 'relation', relatedDataSourceId: 'teams' },
+  { id: 'note', name: 'Marker', type: 'rich_text' },
+];
+const text = (value: string): CellValue => ({ kind: 'text', value });
+const row = (id: string, title: string, start: number | null, end: number | null, team: string, note = ''): Row => ({
+  id,
+  url: '',
+  lastEditedTime: '',
+  cells: {
+    title: text(title),
+    start: { kind: 'number', value: start },
+    end: { kind: 'number', value: end },
+    team: { kind: 'relation', value: [team], hasMore: false },
+    note: text(note),
+  },
+});
+const rows = [row('e1', 'Riverton Hawks', 1920, 1959, 't1'), row('e2', 'Lakeside Hawks', 1960, null, 't1', 'Moved'), row('e3', 'Port Bears', 1933, 1969, 't2'), row('e4', 'Ghosts', null, null, 't3')];
+
+const config: TimelineConfig = {
+  filters: [],
+  filterMode: 'and',
+  sorts: [],
+  start: 'start',
+  end: 'end',
+  numberScale: 'whole',
+  laneBy: 'team',
+  laneOrder: null,
+  label: [],
+  color: null,
+  marker: 'note',
+  overlays: [],
+  range: { from: null, to: null },
+};
+
+const gameColumns: Column[] = [
+  { id: 'title', name: 'Game', type: 'title' },
+  { id: 'season', name: 'Season', type: 'number' },
+  { id: 'winner', name: 'Winner', type: 'relation', relatedDataSourceId: 'teams' },
+  { id: 'loser', name: 'Loser', type: 'relation', relatedDataSourceId: 'teams' },
+];
+const games: RowsResponse = {
+  database: { id: 'games', databaseId: 'games', name: 'Games', lastSyncedAt: null, rowCount: 1, schema: { columns: gameColumns } },
+  rows: [
+    {
+      id: 'g1',
+      url: '',
+      lastEditedTime: '',
+      cells: {
+        title: text('Final 1950'),
+        season: { kind: 'number', value: 1950 },
+        winner: { kind: 'relation', value: ['t1'], hasMore: false },
+        loser: { kind: 'relation', value: ['t2'], hasMore: false },
+      },
+    },
+  ],
+};
+const overlay = {
+  id: 'o1',
+  databaseId: 'games',
+  at: 'season',
+  lanes: [
+    { columnId: 'winner', style: 'filled' as const },
+    { columnId: 'loser', style: 'hollow' as const },
+  ],
+  label: ['title'],
+  colorBy: null,
+  filters: [],
+  filterMode: 'and' as const,
+};
+
+function renderTimeline(c: TimelineConfig = config, onOpenRow = vi.fn()) {
+  vi.spyOn(api, 'relationOptions').mockResolvedValue({
+    available: true,
+    options: [
+      { id: 't1', title: 'Hawks' },
+      { id: 't2', title: 'Bears' },
+    ],
+  });
+  vi.spyOn(api, 'getRows').mockImplementation(async (id) => {
+    if (id === 'games') return games;
+    throw new Error('No connected database with that ID.');
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <TimelineView databaseId="eras" columns={columns} rows={rows} config={c} onOpenRow={onOpenRow} />
+    </QueryClientProvider>,
+  );
+  return onOpenRow;
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+/** Lane titles arrive from the relation query; wait for them so the bars have settled. */
+const lanesLoaded = () => waitFor(() => expect(screen.getByRole('list', { name: 'Lanes' })).toHaveTextContent('BearsHawks'));
+
+describe('TimelineView', () => {
+  it('draws one lane per related page, titled from the relation, with a bar per era', async () => {
+    renderTimeline();
+    const lanes = screen.getByRole('list', { name: 'Lanes' });
+    await waitFor(() => expect(within(lanes).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Bears', 'Hawks']));
+    expect(screen.getAllByTestId('timeline-bar').map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Port Bears, 1933–1969, Bears',
+      'Riverton Hawks, 1920–1959, Hawks',
+      'Lakeside Hawks, 1960–present, Hawks',
+    ]);
+    expect(screen.getAllByTestId('timeline-change-marker')).toHaveLength(1);
+    expect(screen.getByText('1 row has no Start Year.')).toBeInTheDocument();
+  });
+
+  it('opens a row when its bar is clicked or activated with the keyboard', async () => {
+    const onOpenRow = renderTimeline();
+    await lanesLoaded();
+    const bar = await screen.findByRole('button', { name: /^Riverton Hawks/ });
+    await userEvent.click(bar);
+    expect(onOpenRow).toHaveBeenCalledWith('e1');
+    screen.getByRole('button', { name: /^Port Bears/ }).focus();
+    await userEvent.keyboard('{Enter}');
+    expect(onOpenRow).toHaveBeenLastCalledWith('e3');
+  });
+
+  it('shows details on hover', async () => {
+    renderTimeline();
+    await lanesLoaded();
+    await userEvent.hover(await screen.findByRole('button', { name: /^Lakeside Hawks/ }));
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Lakeside Hawks1960–present');
+    expect(screen.getByRole('tooltip')).toHaveTextContent('◆ Moved');
+  });
+
+  it('places overlay markers on the winner and loser lanes, with a legend', async () => {
+    renderTimeline({ ...config, overlays: [overlay] });
+    await waitFor(() => expect(screen.getAllByTestId('timeline-marker')).toHaveLength(2));
+    expect(screen.getAllByTestId('timeline-marker').map((m) => [m.getAttribute('aria-label'), m.getAttribute('data-style')])).toEqual([
+      ['Final 1950, 1950, Loser: Bears', 'hollow'],
+      ['Final 1950, 1950, Winner: Hawks', 'filled'],
+    ]);
+    const legend = screen.getByRole('list', { name: 'Timeline legend' });
+    expect(within(legend).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Loser', 'Winner', 'Marker']);
+    // Tapping a marker pins its details.
+    await userEvent.click(screen.getAllByTestId('timeline-marker')[1]!);
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Final 1950');
+    expect(screen.getByRole('tooltip')).toHaveTextContent('1950 · Winner');
+  });
+
+  it('says when an overlay database is not connected', async () => {
+    renderTimeline({ ...config, overlays: [{ ...overlay, databaseId: 'gone' }] });
+    expect(await screen.findByText(/An overlay’s database isn’t connected/)).toBeInTheDocument();
+  });
+
+  it('asks for a start property when none is set, and says when nothing is in range', async () => {
+    renderTimeline({ ...config, start: null });
+    expect(screen.getByText(/Choose a start property/)).toBeInTheDocument();
+  });
+
+  it('says when nothing falls in the chosen range', () => {
+    renderTimeline({ ...config, range: { from: 1800, to: 1810 } });
+    expect(screen.getByText('Nothing to show in this range.')).toBeInTheDocument();
+  });
+});
+
+describe('TimelineSettings', () => {
+  it('offers number and date columns for start and end, and the number scale', async () => {
+    const onChange = vi.fn();
+    render(<TimelineSettings columns={columns} rows={rows} config={config} onChange={onChange} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Timeline settings' }));
+    const start = screen.getByLabelText('Start');
+    expect([...start.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['Choose a property', 'Start Year', 'End Year']);
+    await userEvent.selectOptions(screen.getByLabelText('Numbers are'), 'decimal');
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ numberScale: 'decimal' }));
+    await userEvent.type(screen.getByLabelText('From year'), '1950');
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ range: { from: 1950, to: null } }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Era' }));
+    // The parent never re-rendered with the new settings: each change still builds on the one before.
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ numberScale: 'decimal', range: { from: 1950, to: null }, label: ['title'] }));
+  });
+});
+
+describe('timeline view settings helpers', () => {
+  const view: View = { id: 'v', databaseId: 'eras', name: 'T', type: 'timeline', config: { ...config, color: 'gone', label: ['title', 'gone'], overlays: [{ ...overlay, label: ['title', 'deleted'] }] }, position: 0, createdAt: '', updatedAt: '' };
+
+  it('lists the columns a timeline points at and flags overlays with missing columns', () => {
+    expect(referencedColumns(view)).toEqual(['start', 'end', 'team', 'gone', 'note', 'title', 'gone']);
+    const overlayCols = new Map([['games', gameColumns]]);
+    expect(brokenOverlays(view.config as TimelineConfig, overlayCols)).toEqual(['o1']);
+    expect(brokenOverlays(view.config as TimelineConfig, new Map())).toEqual([]); // not loaded yet: nothing to judge
+  });
+
+  it('cleans deleted columns from the timeline and its loaded overlays', () => {
+    const cleaned = cleanConfig(view, columns, new Map([['games', gameColumns]])) as TimelineConfig;
+    expect(cleaned).toMatchObject({ color: null, label: ['title'] });
+    expect(cleaned.overlays[0]!.label).toEqual(['title']);
+  });
+});

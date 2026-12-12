@@ -210,7 +210,7 @@ export interface ApiError {
 // Views and dashboards (Phase 3)
 // ---------------------------------------------------------------------------
 
-export type ViewType = 'table' | 'board' | 'chart' | 'calendar';
+export type ViewType = 'table' | 'board' | 'chart' | 'calendar' | 'timeline';
 
 /**
  * Filter operators. Which ones apply depends on the column's value kind
@@ -349,7 +349,63 @@ export interface CalendarConfig extends ViewConfigBase {
   colorBy?: string | null;
 }
 
-export type ViewConfig = TableConfig | BoardConfig | ChartConfig | CalendarConfig;
+/** How an overlay marker looks on the lanes its relation column points at (#69). */
+export type TimelineMarkerStyle = 'filled' | 'hollow';
+
+/**
+ * Point markers from another database drawn on a timeline's lanes (#69). Each
+ * overlay row becomes a marker at its `at` position on every lane that one of
+ * its `lanes` relation columns links to; for example a game marked filled on
+ * the winner's lane and hollow on the loser's.
+ */
+export interface TimelineOverlay {
+  id: string;
+  /** Data source ID of the overlay database. */
+  databaseId: string;
+  /** Number or date column of the overlay database giving each marker's position. */
+  at: string | null;
+  /** Relation columns pointing into the lane database, each with its marker style. */
+  lanes: { columnId: string; style: TimelineMarkerStyle }[];
+  /** Columns joined into the marker's details (shown on hover or tap). */
+  label: string[];
+  /** Optional select or status column whose option color colors the marker. */
+  colorBy: string | null;
+  /** Overlay rows can be filtered like a view. */
+  filters: Filter[];
+  filterMode: 'and' | 'or';
+}
+
+/**
+ * Timeline (#69): one bar per row from `start` to `end`, grouped into lanes,
+ * with optional point markers from other databases (`overlays`).
+ */
+export interface TimelineConfig extends ViewConfigBase {
+  /** Number or date column where each bar starts. Rows without one are listed under the chart. */
+  start: string | null;
+  /** Number or date column where each bar ends. A blank cell means ongoing (to now). */
+  end: string | null;
+  /**
+   * How number start and end columns are read: `whole` treats them as whole
+   * years with an inclusive end (1960 to 1969 covers ten years), `decimal` as
+   * plain numbers on a continuous axis. Date columns ignore it.
+   */
+  numberScale: 'whole' | 'decimal';
+  /** Relation or select column that groups bars into lanes. Null means one lane per row. */
+  laneBy: string | null;
+  /** Number column ordering the lanes (a rollup works); lanes without one go last, by title. Null orders by title. */
+  laneOrder: string | null;
+  /** Columns joined with a space into each bar's label. Empty means the row title. */
+  label: string[];
+  /** Bar color: a text column holding hex colors (#RGB or #RRGGBB), or a select or status column's option colors. */
+  color: string | null;
+  /** Text column; when a row's value isn't empty, a marker with that text is drawn at the bar's start. */
+  marker: string | null;
+  overlays: TimelineOverlay[];
+  /** Axis range; a null end fits the data. */
+  range: { from: number | null; to: number | null };
+}
+
+export type ViewConfig = TableConfig | BoardConfig | ChartConfig | CalendarConfig | TimelineConfig;
 
 /** A page in a relation's target database, for showing titles and picking links. */
 export interface RelationOption {

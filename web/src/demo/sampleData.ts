@@ -17,6 +17,10 @@ const date = (start: string | null, end: string | null = null): CellValue => ({ 
 export const JOBS_ID = 'demo-jobs';
 export const CONTACTS_ID = 'demo-contacts';
 export const BILLS_ID = 'demo-bills';
+/** Roadmap (#69): projects are the timeline's lanes, phases its bars, milestones its markers. */
+export const PROJECTS_ID = 'demo-projects';
+export const PHASES_ID = 'demo-phases';
+export const MILESTONES_ID = 'demo-milestones';
 
 const status = {
   wish: opt('st-wish', 'Wishlist', 'gray'),
@@ -67,6 +71,34 @@ const billColumns: Column[] = [
   { id: 'due', name: 'Due', type: 'date' },
   { id: 'paid', name: 'Paid', type: 'checkbox' },
   { id: 'autopay', name: 'Autopay', type: 'checkbox' },
+];
+
+const milestoneType = {
+  launch: opt('ms-launch', 'Launch', 'green'),
+  review: opt('ms-review', 'Review', 'purple'),
+};
+
+const projectColumns: Column[] = [
+  { id: 'title', name: 'Project', type: 'title' },
+  { id: 'color', name: 'Color', type: 'rich_text' },
+  { id: 'order', name: 'Order', type: 'number' },
+];
+
+const phaseColumns: Column[] = [
+  { id: 'title', name: 'Phase', type: 'title' },
+  { id: 'project', name: 'Project', type: 'relation', relatedDataSourceId: PROJECTS_ID },
+  { id: 'start', name: 'Start', type: 'date' },
+  { id: 'end', name: 'End', type: 'date' },
+  { id: 'color', name: 'Project color', type: 'rollup' },
+  { id: 'order', name: 'Project order', type: 'rollup' },
+  { id: 'note', name: 'Change', type: 'rich_text' },
+];
+
+const milestoneColumns: Column[] = [
+  { id: 'title', name: 'Milestone', type: 'title' },
+  { id: 'date', name: 'Date', type: 'date' },
+  { id: 'project', name: 'Project', type: 'relation', relatedDataSourceId: PROJECTS_ID },
+  { id: 'type', name: 'Type', type: 'select', options: Object.values(milestoneType) },
 ];
 
 /** "Days since applied" is a Notion formula; the demo computes it. */
@@ -166,6 +198,58 @@ export function buildSample(now = new Date()): { databases: DemoDatabase[]; view
     }),
   );
 
+  // Roadmap (#69). "Project color" and "Project order" are Notion rollups, so they arrive as lists.
+  const projects = (
+    [
+      ['Mobile app', '#2a78d6', 1],
+      ['Billing rewrite', '#eb6834', 2],
+      ['Search', '#1baf7a', 3],
+      ['Design system', '#6250d6', 4],
+    ] as const
+  ).map(([name, color, order]) => mkRow('pr', ago(300), { title: text(name), color: text(color), order: { kind: 'number', value: order } }));
+  const project = (name: string) => projects.find((p) => (p.cells.title as { value: string }).value === name)!;
+  const phase = (name: string, projectName: string, from: number, to: number | null, note = '') => {
+    const p = project(projectName);
+    return mkRow('ph', ago(300), {
+      title: text(name),
+      project: { kind: 'relation', value: [p.id], hasMore: false },
+      start: date(addDays(today, from)),
+      end: date(to === null ? null : addDays(today, to)),
+      color: { kind: 'list', value: [p.cells.color!] },
+      order: { kind: 'list', value: [p.cells.order!] },
+      note: text(note),
+    });
+  };
+  const phaseRows = [
+    phase('Discovery', 'Mobile app', -240, -170),
+    phase('Build v1', 'Mobile app', -169, -40, 'Team doubled'),
+    phase('Beta', 'Mobile app', -39, null),
+    phase('Audit', 'Billing rewrite', -200, -150),
+    phase('Migration', 'Billing rewrite', -149, 30, 'New vendor'),
+    phase('Prototype', 'Search', -120, -60),
+    phase('Relevance tuning', 'Search', -59, 90),
+    phase('Tokens', 'Design system', -260, -130),
+    phase('Components', 'Design system', -129, -10),
+    phase('Docs site', 'Design system', -60, 45, 'Scope cut'),
+  ];
+  const milestone = (name: string, projectName: string, at: number, type: keyof typeof milestoneType) =>
+    mkRow('ms', ago(300), {
+      title: text(name),
+      date: date(addDays(today, at)),
+      project: { kind: 'relation', value: [project(projectName).id], hasMore: false },
+      type: { kind: 'select', value: milestoneType[type] },
+    });
+  const milestoneRows = [
+    milestone('Design review', 'Mobile app', -175, 'review'),
+    milestone('TestFlight', 'Mobile app', -35, 'launch'),
+    milestone('Store launch', 'Mobile app', 60, 'launch'),
+    milestone('Vendor sign-off', 'Billing rewrite', -140, 'review'),
+    milestone('Cutover', 'Billing rewrite', 35, 'launch'),
+    milestone('Search v2 live', 'Search', 95, 'launch'),
+    milestone('Token freeze', 'Design system', -135, 'review'),
+    milestone('1.0 release', 'Design system', -12, 'launch'),
+  ];
+
   const db = (id: string, name: string, columns: Column[], rows: DemoDatabase['rows']): DemoDatabase => ({
     detail: { id, databaseId: id, name, lastSyncedAt: iso, rowCount: rows.length, schema: { columns } },
     rows,
@@ -210,6 +294,24 @@ export function buildSample(now = new Date()): { databases: DemoDatabase[]; view
     view('v-bills-cal', BILLS_ID, 'Calendar', 'calendar', { ...base, dateColumn: 'due', colorBy: 'category' }),
     view('v-bills-cat', BILLS_ID, 'Spend by category', 'chart', { ...chartBase, chartType: 'bar', x: 'category', aggregation: 'sum', y: 'amount', sortBy: 'value', horizontal: true, showValues: 'both' }),
     view('v-bills-total', BILLS_ID, 'Unpaid total', 'chart', { ...chartBase, chartType: 'stat', aggregation: 'sum', y: 'amount', filters: [{ id: 'f5', columnId: 'paid', op: 'unchecked' }] }),
+    view('v-phases-timeline', PHASES_ID, 'Roadmap', 'timeline', {
+      ...base,
+      start: 'start',
+      end: 'end',
+      numberScale: 'whole',
+      laneBy: 'project',
+      laneOrder: 'order',
+      label: ['title'],
+      color: 'color',
+      marker: 'note',
+      overlays: [
+        { id: 'ov-ms', databaseId: MILESTONES_ID, at: 'date', lanes: [{ columnId: 'project', style: 'filled' }], label: ['title'], colorBy: 'type', filters: [], filterMode: 'and' },
+      ],
+      range: { from: null, to: null },
+    }),
+    view('v-phases-table', PHASES_ID, 'All phases', 'table', { ...base, sorts: [{ columnId: 'start', direction: 'asc' }], hidden: ['color', 'order'] }),
+    view('v-projects', PROJECTS_ID, 'Projects', 'table', { ...base, hidden: [] }),
+    view('v-milestones', MILESTONES_ID, 'Milestones', 'table', { ...base, sorts: [{ columnId: 'date', direction: 'asc' }], hidden: [] }),
   ];
   const dashboards: Dashboard[] = [
     {
@@ -239,9 +341,27 @@ export function buildSample(now = new Date()): { databases: DemoDatabase[]; view
       createdAt: iso,
       updatedAt: iso,
     },
+    {
+      id: 'd-roadmap',
+      name: 'Roadmap',
+      position: 2,
+      tiles: [
+        { id: 't10', viewId: 'v-phases-timeline', size: 'full' },
+        { id: 't11', viewId: 'v-milestones', size: 'full' },
+      ],
+      createdAt: iso,
+      updatedAt: iso,
+    },
   ];
   return {
-    databases: [db(JOBS_ID, 'Job Search Tracker', jobColumns, jobRows), db(BILLS_ID, 'Household Bills', billColumns, billRows), db(CONTACTS_ID, 'Contacts', contactColumns, contacts)],
+    databases: [
+      db(JOBS_ID, 'Job Search Tracker', jobColumns, jobRows),
+      db(BILLS_ID, 'Household Bills', billColumns, billRows),
+      db(CONTACTS_ID, 'Contacts', contactColumns, contacts),
+      db(PHASES_ID, 'Roadmap Phases', phaseColumns, phaseRows),
+      db(PROJECTS_ID, 'Projects', projectColumns, projects),
+      db(MILESTONES_ID, 'Milestones', milestoneColumns, milestoneRows),
+    ],
     views,
     dashboards,
   };

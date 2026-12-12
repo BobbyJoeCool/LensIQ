@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './api';
 
 /** Databases that already had a full load since the app was opened (Q15). */
@@ -55,4 +55,22 @@ export function useDatabaseRows(id: string, { paused = false }: { paused?: boole
   }, [rows.isSuccess, id, refreshNow]);
 
   return { rows, refresh };
+}
+
+/**
+ * Rows of several other databases, read-only (timeline overlays, #69). Shares
+ * the `['rows', id]` cache with useDatabaseRows, serves the cache first, then
+ * asks for rows edited in Notion every 60 seconds. An ID that isn't a
+ * connected database comes back as an error for that entry only.
+ */
+export function useOtherDatabaseRows(ids: string[]) {
+  const queryClient = useQueryClient();
+  return useQueries({
+    queries: ids.map((id) => ({
+      queryKey: ['rows', id],
+      queryFn: () => api.getRows(id, queryClient.getQueryData(['rows', id]) ? 'changes' : 'none'),
+      refetchInterval: POLL_MS,
+      retry: false,
+    })),
+  });
 }
