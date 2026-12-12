@@ -12,6 +12,10 @@ test('the demo opens on its first dashboard with a banner, and its dashboards re
   await page.getByRole('link', { name: 'Friday Review' }).click();
   await expect(page.getByRole('heading', { name: 'Friday Review' })).toBeVisible();
   await expect(page.getByRole('grid').first()).toBeVisible(); // calendar tile
+  await page.getByRole('link', { name: 'Roadmap', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Roadmap', exact: true })).toBeVisible();
+  await expect(page.getByTestId('timeline-bar')).toHaveCount(10); // timeline tile (#69)
+  await expect(page.getByTestId('timeline-marker')).toHaveCount(8);
 });
 
 test('visitors can edit, and a reload resets to the sample data', async ({ page }) => {

@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import type { DatabaseDetail, RowsResponse } from '@lensiq/shared';
 import { AppError } from '../src/errors.js';
 import type { NotionSource } from '../src/notion/source.js';
+import { callerOf } from '../src/access.js';
 import { buildServer } from '../src/server.js';
 import { Store, type StoredRow } from '../src/store.js';
 
@@ -140,5 +141,89 @@ describe('Cloudflare Access check', () => {
       const res = await app.inject({ url: '/api/databases', headers: { 'cf-access-jwt-assertion': token } });
       expect(res.statusCode).toBe(401);
     }
+  });
+});
+
+describe('service token access (#68)', () => {
+  const access = { teamDomain: 'team.cloudflareaccess.com', audience: 'aud-123' };
+  let privateKey: CryptoKey;
+  let jwks: ReturnType<typeof createLocalJWKSet>;
+
+  beforeAll(async () => {
+    const pair = await generateKeyPair('RS256');
+    privateKey = pair.privateKey;
+    const jwk: JWK = { ...(await exportJWK(pair.publicKey)), kid: 'k1', alg: 'RS256' };
+    jwks = createLocalJWKSet({ keys: [jwk] });
+  });
+
+  const sign = (body: Record<string, unknown>, claims: { aud?: string; exp?: string } = {}) =>
+    new SignJWT(body)
+      .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
+      .setIssuer(`https://${access.teamDomain}`)
+      .setAudience(claims.aud ?? access.audience)
+      .setIssuedAt()
+      .setExpirationTime(claims.exp ?? '5m')
+      .sign(privateKey);
+  const service = { common_name: 'abc123.access', type: 'app', sub: '' };
+
+  const lines: string[] = [];
+  const build = () => {
+    lines.length = 0;
+    return buildServer({
+      store: new Store(':memory:'),
+      notion: fakeNotion([]),
+      access,
+      accessKeys: jwks,
+      logger: { level: 'info', stream: { write: (line: string) => void lines.push(line) } },
+    });
+  };
+  const writes = () => lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.msg === 'API write');
+
+  it('lets a service token read and create views and dashboards', async () => {
+    app = build();
+    const headers = { 'cf-access-jwt-assertion': await sign(service) };
+    expect((await app.inject({ url: '/api/databases', headers })).statusCode).toBe(200);
+    const add = await app.inject({ method: 'POST', url: '/api/databases', headers, payload: { idOrUrl: 'x' } });
+    expect(add.statusCode).toBe(201);
+    const view = await app.inject({ method: 'POST', url: '/api/views', headers, payload: { databaseId: DS, name: 'Script view', type: 'table' } });
+    expect(view.statusCode).toBe(201);
+    const dash = await app.inject({ method: 'POST', url: '/api/dashboards', headers, payload: { name: 'From a script' } });
+    expect(dash.statusCode).toBe(201);
+  });
+
+  it('rejects a service token for another application, an expired one, and a forged one', async () => {
+    app = build();
+    const other = await generateKeyPair('RS256');
+    const forged = await new SignJWT(service)
+      .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
+      .setIssuer(`https://${access.teamDomain}`)
+      .setAudience(access.audience)
+      .setExpirationTime('5m')
+      .sign(other.privateKey);
+    for (const token of [await sign(service, { aud: 'other-app' }), await sign(service, { exp: '-1m' }), forged, 'not-a-jwt']) {
+      const res = await app.inject({ method: 'POST', url: '/api/dashboards', headers: { 'cf-access-jwt-assertion': token }, payload: { name: 'x' } });
+      expect(res.statusCode).toBe(401);
+    }
+    expect(writes().every((w) => w.status === 401)).toBe(true);
+  });
+
+  it('logs each write with who made it, and not reads', async () => {
+    app = build();
+    await app.inject({ method: 'POST', url: '/api/dashboards', headers: { 'cf-access-jwt-assertion': await sign(service) }, payload: { name: 'A' } });
+    await app.inject({ method: 'POST', url: '/api/dashboards', headers: { 'cf-access-jwt-assertion': await sign({ email: 'me@example.com' }) }, payload: { name: 'B' } });
+    await app.inject({ url: '/api/dashboards', headers: { 'cf-access-jwt-assertion': await sign(service) } });
+    expect(writes().map((w) => [w.caller, w.method, w.path, w.status])).toEqual([
+      ['service:abc123.access', 'POST', '/api/dashboards', 201],
+      ['user:me@example.com', 'POST', '/api/dashboards', 201],
+    ]);
+  });
+});
+
+describe('callerOf', () => {
+  it('labels people by email and service tokens by Client ID', () => {
+    expect(callerOf({ email: 'me@example.com', common_name: 'ignored' })).toBe('user:me@example.com');
+    expect(callerOf({ common_name: 'abc123.access' })).toBe('service:abc123.access');
+    expect(callerOf({ email: '' })).toBe('unknown');
+    expect(callerOf({})).toBe('unknown');
   });
 });

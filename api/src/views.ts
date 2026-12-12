@@ -13,6 +13,7 @@ import type {
   DashboardTile,
   Schema,
   TableConfig,
+  TimelineConfig,
   View,
   ViewConfig,
   ViewType,
@@ -20,6 +21,8 @@ import type {
 import { AppError } from './errors.js';
 
 const MAX_CONFIG_BYTES = 64 * 1024;
+
+export const VIEW_TYPES: readonly ViewType[] = ['table', 'board', 'chart', 'calendar', 'timeline'];
 
 /** Sensible starting settings for a new view, using the schema to pick columns. */
 export function defaultConfig(type: ViewType, schema: Schema): ViewConfig {
@@ -31,6 +34,22 @@ export function defaultConfig(type: ViewType, schema: Schema): ViewConfig {
   }
   if (type === 'board') {
     return { ...base, groupBy: firstOf('status', 'select'), cardFields: [], hideEmptyGroups: false } satisfies BoardConfig;
+  }
+  if (type === 'timeline') {
+    return {
+      ...base,
+      start: firstOf('date') ?? firstOf('number'),
+      end: null,
+      numberScale: 'whole',
+      laneBy: null,
+      laneOrder: null,
+      label: [],
+      color: null,
+      marker: null,
+      overlays: [],
+      markerOverlap: 'stack',
+      range: { from: null, to: null },
+    } satisfies TimelineConfig;
   }
   return {
     ...base,
@@ -61,8 +80,38 @@ export function checkConfig(type: ViewType, config: unknown): ViewConfig {
   if (type === 'table' && !Array.isArray(c.hidden)) fail('hidden must be a list');
   if (type === 'board' && !Array.isArray(c.cardFields)) fail('cardFields must be a list');
   if (type === 'chart' && !['bar', 'line', 'area', 'pie', 'stat'].includes(c.chartType as string)) fail('unknown chart type');
+  if (type === 'timeline') checkTimeline(c, fail);
   if (JSON.stringify(c).length > MAX_CONFIG_BYTES) fail('too large');
   return c as unknown as ViewConfig;
+}
+
+const isList = (v: unknown): v is unknown[] => Array.isArray(v);
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const isColumnRef = (v: unknown) => v === null || v === undefined || typeof v === 'string';
+const isBound = (v: unknown) => v === null || v === undefined || (typeof v === 'number' && Number.isFinite(v));
+
+/** Timeline settings (#69): the shapes the web app relies on. Column IDs that no longer exist are flagged there, not here. */
+function checkTimeline(c: Record<string, unknown>, fail: (why: string) => never): void {
+  for (const key of ['start', 'end', 'laneBy', 'laneOrder', 'color', 'marker']) {
+    if (!isColumnRef(c[key])) fail(`${key} must be a column ID or null`);
+  }
+  if (c.numberScale !== undefined && c.numberScale !== 'whole' && c.numberScale !== 'decimal') fail('numberScale must be "whole" or "decimal"');
+  if (c.markerOverlap !== undefined && !['stack', 'side', 'group'].includes(c.markerOverlap as string)) fail('markerOverlap must be "stack", "side" or "group"');
+  if (!isList(c.label) || !c.label.every((x) => typeof x === 'string')) fail('label must be a list of column IDs');
+  if (c.range !== undefined && (!isObject(c.range) || !isBound(c.range.from) || !isBound(c.range.to))) fail('range must be { from, to } with numbers or null');
+  if (!isList(c.overlays)) fail('overlays must be a list');
+  if (c.overlays.length > 10) fail('a timeline can have up to 10 overlays');
+  for (const o of c.overlays) {
+    if (!isObject(o)) fail('each overlay must be an object');
+    if (typeof o.databaseId !== 'string' || !o.databaseId) fail('each overlay needs a databaseId');
+    if (!isColumnRef(o.at) || !isColumnRef(o.colorBy)) fail('overlay at and colorBy must be column IDs or null');
+    if (!isList(o.lanes) || !o.lanes.every((l) => isObject(l) && typeof l.columnId === 'string' && (l.style === 'filled' || l.style === 'hollow'))) {
+      fail('overlay lanes must be a list of { columnId, style: "filled" | "hollow" }');
+    }
+    if (!isList(o.label) || !o.label.every((x) => typeof x === 'string')) fail('overlay label must be a list of column IDs');
+    if (!isList(o.filters)) fail('overlay filters must be a list');
+    if (o.filterMode !== 'and' && o.filterMode !== 'or') fail('overlay filterMode must be "and" or "or"');
+  }
 }
 
 interface ViewRecord {
@@ -129,7 +178,7 @@ export class ViewRepo {
   }
 
   create(input: { databaseId: string; name: string; type: ViewType; config: ViewConfig }): View {
-    if (!['table', 'board', 'chart', 'calendar'].includes(input.type)) throw new AppError(400, 'bad_view', 'Unknown view type.');
+    if (!VIEW_TYPES.includes(input.type)) throw new AppError(400, 'bad_view', 'Unknown view type.');
     const name = cleanName(input.name, 'view');
     const config = checkConfig(input.type, input.config);
     const now = new Date().toISOString();

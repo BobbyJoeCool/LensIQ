@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import type { BoardConfig, ChartConfig, Dashboard, View } from '@lensiq/shared';
+import type { BoardConfig, ChartConfig, Dashboard, TimelineConfig, View } from '@lensiq/shared';
 import { buildServer } from '../src/server.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -151,6 +151,113 @@ describe('calendar views', () => {
     const res = await createView({ databaseId: DS, name: 'Calendar', type: 'calendar' });
     expect(res.statusCode).toBe(201);
     expect(res.json<View>().config).toMatchObject({ dateColumn: 'appl', colorBy: 'stat' }); // colored by the first status column (#55)
+  });
+});
+
+describe('timeline views (#69)', () => {
+  const overlay = {
+    id: 'o1',
+    databaseId: 'games-ds',
+    at: 'season',
+    lanes: [
+      { columnId: 'winner', style: 'filled' },
+      { columnId: 'loser', style: 'hollow' },
+    ],
+    label: ['game', 'score'],
+    colorBy: 'type',
+    filters: [],
+    filterMode: 'and',
+  };
+
+  it('creates a timeline on the first date column with empty lanes, labels and overlays', async () => {
+    const res = await createView({ databaseId: DS, name: 'Timeline', type: 'timeline' });
+    expect(res.statusCode).toBe(201);
+    expect(res.json<View>().config).toEqual({
+      filters: [],
+      filterMode: 'and',
+      sorts: [],
+      start: 'appl',
+      end: null,
+      numberScale: 'whole',
+      laneBy: null,
+      laneOrder: null,
+      label: [],
+      color: null,
+      marker: null,
+      overlays: [],
+      markerOverlap: 'stack',
+      range: { from: null, to: null },
+    });
+  });
+
+  it('falls back to a number column for the start, or none', () => {
+    const num = { columns: [{ id: 't', name: 'Name', type: 'title' as const }, { id: 'y', name: 'Year', type: 'number' as const }] };
+    expect((defaultConfig('timeline', num) as TimelineConfig).start).toBe('y');
+    expect((defaultConfig('timeline', { columns: [num.columns[0]!] }) as TimelineConfig).start).toBeNull();
+  });
+
+  it('saves overlays and a whole-number or decimal axis', async () => {
+    const view = (await createView({ databaseId: DS, name: 'Timeline', type: 'timeline' })).json<View>();
+    const config = { ...view.config, numberScale: 'decimal', laneBy: 'stat', label: ['title', 'role'], overlays: [overlay], markerOverlap: 'group', range: { from: 1950, to: null } };
+    const res = await app.inject({ method: 'PATCH', url: `/api/views/${view.id}`, payload: { config } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json<View>().config).toMatchObject({ numberScale: 'decimal', laneBy: 'stat', overlays: [overlay], markerOverlap: 'group', range: { from: 1950, to: null } });
+    // Views saved before the setting existed still save without it.
+    const { markerOverlap: _drop, ...older } = config;
+    expect((await app.inject({ method: 'PATCH', url: `/api/views/${view.id}`, payload: { config: older } })).statusCode).toBe(200);
+  });
+
+  it('keeps existing views when an older database is upgraded to allow timelines', () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'lensiq-')), 'old.db');
+    const old = new Database(file);
+    for (const m of MIGRATIONS.slice(0, 5)) old.exec(m);
+    old.pragma('user_version = 5');
+    old.prepare(`INSERT INTO databases (id, name, schema, created_at) VALUES ('ds', 'Old', '{"columns":[]}', 'then')`).run();
+    old.prepare(`INSERT INTO views VALUES ('v1', 'ds', 'Board', 'board', '{}', 0, 'then', 'then')`).run();
+    expect(() => old.prepare(`INSERT INTO views VALUES ('v2', 'ds', 'T', 'timeline', '{}', 1, 'then', 'then')`).run()).toThrow(/CHECK/);
+    old.close();
+
+    const store = new Store(file);
+    expect(store.db.prepare(`SELECT id, type FROM views`).all()).toEqual([{ id: 'v1', type: 'board' }]);
+    store.db.prepare(`INSERT INTO views VALUES ('v2', 'ds', 'T', 'timeline', '{}', 1, 'now', 'now')`).run();
+    store.close();
+    fs.rmSync(path.dirname(file), { recursive: true, force: true });
+  });
+
+  it('rejects malformed timeline settings', async () => {
+    const view = (await createView({ databaseId: DS, name: 'Timeline', type: 'timeline' })).json<View>();
+    const base = view.config as TimelineConfig;
+    const bad: [string, object][] = [
+      ['label not a list', { ...base, label: 'title' }],
+      ['overlays missing', { ...base, overlays: undefined }],
+      ['overlay without database', { ...base, overlays: [{ ...overlay, databaseId: '' }] }],
+      ['overlay lane with unknown style', { ...base, overlays: [{ ...overlay, lanes: [{ columnId: 'winner', style: 'striped' }] }] }],
+      ['overlay without filters', { ...base, overlays: [{ ...overlay, filters: undefined }] }],
+      ['too many overlays', { ...base, overlays: Array.from({ length: 11 }, (_, i) => ({ ...overlay, id: `o${i}` })) }],
+      ['unknown number scale', { ...base, numberScale: 'roman' }],
+      ['unknown marker overlap', { ...base, markerOverlap: 'scatter' }],
+      ['range with text', { ...base, range: { from: 'then', to: null } }],
+      ['start not a column ID', { ...base, start: 5 }],
+    ];
+    for (const [why, config] of bad) {
+      const res = await app.inject({ method: 'PATCH', url: `/api/views/${view.id}`, payload: { config } });
+      expect(res.statusCode, why).toBe(400);
+      expect(res.json().error, why).toBe('bad_view');
+    }
+  });
+
+  it('exports and imports a timeline with its overlays unchanged', async () => {
+    const view = (await createView({ databaseId: DS, name: 'Eras', type: 'timeline' })).json<View>();
+    await app.inject({ method: 'PATCH', url: `/api/views/${view.id}`, payload: { config: { ...view.config, overlays: [overlay] } } });
+    const file = (await app.inject({ method: 'GET', url: '/api/export' })).json();
+
+    const app2 = buildServer({ store: new Store(':memory:'), notion: new FixtureNotionSource(), access: null });
+    await app2.inject({ method: 'POST', url: '/api/databases', payload: { idOrUrl: JOB_SEARCH_DB_ID } });
+    expect((await app2.inject({ method: 'POST', url: '/api/import', payload: file })).json()).toMatchObject({ viewsCreated: 1, viewsSkipped: 0 });
+    const imported = (await app2.inject({ method: 'GET', url: '/api/views' })).json<View[]>();
+    // The overlay's database isn't connected on app2: it's kept as-is and the web app flags it.
+    expect(imported[0]).toMatchObject({ type: 'timeline', config: { overlays: [overlay] } });
+    await app2.close();
   });
 });
 

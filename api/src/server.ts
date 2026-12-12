@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import type { JWTVerifyGetKey } from 'jose';
-import { accessGuard } from './access.js';
+import { accessGuard, writeLogger } from './access.js';
 import type { AccessConfig } from './config.js';
 import { AppError } from './errors.js';
 import type { NotionSource } from './notion/source.js';
@@ -27,6 +27,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   const app = Fastify({ logger: deps.logger ?? false, trustProxy: true });
 
   if (deps.access) app.addHook('onRequest', accessGuard(deps.access, deps.accessKeys));
+  app.addHook('onResponse', writeLogger());
 
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof AppError) {

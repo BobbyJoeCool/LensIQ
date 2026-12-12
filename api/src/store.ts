@@ -99,6 +99,23 @@ export const MIGRATIONS: string[] = [
     WHERE d2.created_at < dashboards.created_at OR (d2.created_at = dashboards.created_at AND d2.id < dashboards.id)
   );
   `,
+  // v6 (v1.4.0, #69): timeline views. The table is rebuilt to widen the CHECK, as in v4.
+  `
+  CREATE TABLE views_v6 (
+    id             TEXT PRIMARY KEY,
+    data_source_id TEXT NOT NULL REFERENCES databases(id) ON DELETE CASCADE,
+    name           TEXT NOT NULL,
+    type           TEXT NOT NULL CHECK (type IN ('table', 'board', 'chart', 'calendar', 'timeline')),
+    config         TEXT NOT NULL,
+    position       INTEGER NOT NULL,
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL
+  );
+  INSERT INTO views_v6 SELECT * FROM views;
+  DROP TABLE views;
+  ALTER TABLE views_v6 RENAME TO views;
+  CREATE INDEX views_by_data_source ON views (data_source_id, position);
+  `,
 ];
 
 interface DatabaseRecord {
