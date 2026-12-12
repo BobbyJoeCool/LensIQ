@@ -121,6 +121,14 @@ export function TimelineView({ databaseId, columns, rows, config, onOpenRow, com
   const pxPerYear = span < 3 ? MIN_PX_PER_SHORT_YEAR : MIN_PX_PER_YEAR;
   const chartW = Math.round(model.yearAxis ? Math.max(available, span * pxPerYear) : available);
   const x = (v: number) => (domain ? ((v - domain.from) / span) * chartW : 0);
+  // A bar's box, clipped to the axis where a range cuts through it. Only the minimum
+  // width of a point bar is nudged inward, so one at the axis end stays visible.
+  const barBox = (b: { from: number; to: number }) => {
+    const x1 = Math.max(0, x(b.from));
+    const x2 = Math.min(chartW, x(b.to));
+    const w = Math.max(3, x2 - x1 - 1);
+    return { bx: Math.max(0, Math.min(x1, chartW - w)), bw: w };
+  };
   const ticks = domain ? axisTicks(domain, model.yearAxis, Math.max(2, Math.floor(chartW / 64))) : [];
   const laneTops: number[] = [];
   let bodyH = 0;
@@ -224,7 +232,7 @@ export function TimelineView({ databaseId, columns, rows, config, onOpenRow, com
                   {model.lanes.flatMap((lane, li) =>
                     lane.bars.map((b, bi) => (
                       <clipPath key={`${lane.key}-${bi}`} id={`${uid}-c${li}-${bi}`}>
-                        <rect x={x(b.from)} y={rowY(li, b.sub)} width={Math.max(0, x(b.to) - x(b.from) - 2)} height={BAR_H} />
+                        <rect x={barBox(b).bx} y={rowY(li, b.sub)} width={Math.max(0, barBox(b).bw - 1)} height={BAR_H} />
                       </clipPath>
                     )),
                   )}
@@ -237,9 +245,7 @@ export function TimelineView({ databaseId, columns, rows, config, onOpenRow, com
                 ))}
                 {model.lanes.flatMap((lane, li) =>
                   lane.bars.map((b, bi) => {
-                    const bw = Math.max(3, x(b.to) - x(b.from) - 1);
-                    // A point bar at the axis end would start at the right edge: keep it inside, clickable.
-                    const bx = Math.max(0, Math.min(x(b.from), chartW - bw));
+                    const { bx, bw } = barBox(b);
                     const by = rowY(li, b.sub);
                     return (
                       <g

@@ -142,6 +142,29 @@ describe('TimelineView', () => {
     }
   });
 
+  it('clips bars a range cuts through at the axis ends instead of shifting them', async () => {
+    const cut = [row('c1', 'Early', 0, 6, 't1'), row('c2', 'Late', 8, 12, 't1')];
+    vi.spyOn(api, 'relationOptions').mockResolvedValue({ available: true, options: [{ id: 't1', title: 'Hawks' }] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <TimelineView databaseId="eras" columns={columns} rows={cut} config={{ ...config, numberScale: 'decimal', marker: null, range: { from: 5, to: 10 } }} onOpenRow={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    const bars = await screen.findAllByTestId('timeline-bar');
+    const chartW = Number(bars[0]!.closest('svg')!.getAttribute('width'));
+    const box = (i: number) => {
+      const r = bars[i]!.querySelector('rect')!;
+      const x = Number(r.getAttribute('x'));
+      return [x / chartW, (x + Number(r.getAttribute('width'))) / chartW];
+    };
+    // Domain 5–10: "Early" (0–6) covers 0 to 0.2 of the width; "Late" (8–12) covers 0.6 to 1.
+    expect(box(0)[0]).toBeCloseTo(0, 2);
+    expect(box(0)[1]).toBeCloseTo(0.2, 2);
+    expect(box(1)[0]).toBeCloseTo(0.6, 2);
+    expect(box(1)[1]).toBeCloseTo(1, 2);
+  });
+
   it('opens a row when its bar is clicked or activated with the keyboard', async () => {
     const onOpenRow = renderTimeline();
     await lanesLoaded();
