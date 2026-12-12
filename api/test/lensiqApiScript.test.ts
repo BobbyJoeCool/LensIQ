@@ -159,6 +159,10 @@ describe('lensiq-api script: arguments and settings', () => {
   it('requires a URL and both halves of the token', () => {
     expect(() => cli.loadSettings({})).toThrow(/LENSIQ_URL is not set/);
     expect(() => cli.loadSettings({ LENSIQ_URL: 'lensiq.example.com' })).toThrow(/must start with https:\/\//);
+    // Plain http would send the token's secret in clear text: only a local server may use it.
+    expect(() => cli.loadSettings({ LENSIQ_URL: 'http://lensiq.example.com' })).toThrow(/must start with https:\/\//);
+    expect(cli.loadSettings({ LENSIQ_URL: 'http://127.0.0.1:3000' }).url).toBe('http://127.0.0.1:3000');
+    expect(cli.loadSettings({ LENSIQ_URL: 'http://localhost:3000/' }).url).toBe('http://localhost:3000');
     expect(() => cli.loadSettings({ LENSIQ_URL: 'https://x.example.com', CF_ACCESS_CLIENT_ID: 'only-id' })).toThrow(/Set both/);
   });
 });

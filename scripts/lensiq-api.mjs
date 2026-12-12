@@ -79,7 +79,17 @@ export function loadSettings(env, envFileText) {
   const merged = { ...(envFileText ? parseEnvFile(envFileText) : {}), ...env };
   const url = (merged.LENSIQ_URL ?? '').trim().replace(/\/+$/, '');
   if (!url) throw new CliError('LENSIQ_URL is not set. Put it in the environment or in .env.automation.');
-  if (!/^https?:\/\//.test(url)) throw new CliError('LENSIQ_URL must start with https:// (or http:// for a local server).');
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new CliError('LENSIQ_URL must start with https:// (or http:// for a local server).');
+  }
+  const local = ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname);
+  // The token's secret must never travel in clear text: plain http is for a local server only.
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && local)) {
+    throw new CliError('LENSIQ_URL must start with https:// (or http:// for a local server).');
+  }
   const clientId = (merged.CF_ACCESS_CLIENT_ID ?? '').trim();
   const clientSecret = (merged.CF_ACCESS_CLIENT_SECRET ?? '').trim();
   if (!!clientId !== !!clientSecret) throw new CliError('Set both CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET, or neither (local server only).');
