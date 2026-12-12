@@ -320,7 +320,10 @@ export function TimelineView({ databaseId, columns, rows, config, onOpenRow, com
                     const members = overlap === 'group' ? spots.get(`${m.at}:${m.sub}`)! : [m];
                     const shared = m.stackSize > 1 && overlap !== 'group';
                     const shift = shared ? (m.stackIndex - (m.stackSize - 1) / 2) * MARKER_STEP : 0;
-                    const cx = x(m.at) + (overlap === 'side' ? shift : 0);
+                    // Side by side: the whole group moves inward at the axis ends, keeping its spacing.
+                    const half = ((m.stackSize - 1) / 2) * MARKER_STEP + 7;
+                    const center = overlap === 'side' && shared && chartW > 2 * half ? Math.min(Math.max(x(m.at), half), chartW - half) : x(m.at);
+                    const cx = center + (overlap === 'side' ? shift : 0);
                     const cy = rowY(li, m.sub) + BAR_H / 2 + (overlap === 'stack' ? shift : 0);
                     const content = members.length > 1 ? groupTip(members) : markerTip(m);
                     const label =

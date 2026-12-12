@@ -247,6 +247,26 @@ describe('TimelineView', () => {
       expect(a![0]).not.toBe(b![0]);
     });
 
+    it('keeps a side-by-side group inside the chart at the axis start', async () => {
+      // Five games in 1920, the first year on the axis: the group would spill past the left edge.
+      const early: RowsResponse = {
+        ...games,
+        rows: Array.from({ length: 5 }, (_, i) => ({ ...games.rows[0]!, id: `g${i}`, cells: { ...games.rows[0]!.cells, title: text(`Game ${i}`), season: { kind: 'number' as const, value: 1920 } } })),
+      };
+      renderTimeline({ ...config, overlays: [winners], markerOverlap: 'side' }, vi.fn(), early);
+      await waitFor(() => expect(screen.getAllByTestId('timeline-marker')).toHaveLength(5));
+      const width = Number(screen.getByRole('group', { name: /^Timeline by/ }).getAttribute('width'));
+      const xs = centers().map(([x]) => x!);
+      expect(new Set(xs).size).toBe(5);
+      for (const x of xs) {
+        expect(x - 7).toBeGreaterThanOrEqual(0);
+        expect(x + 7).toBeLessThanOrEqual(width);
+      }
+      // Spacing between neighbours is kept.
+      const sorted = [...xs].sort((p, q) => p - q);
+      for (let i = 1; i < sorted.length; i++) expect(sorted[i]! - sorted[i - 1]!).toBeCloseTo(12, 6);
+    });
+
     it('can group them into one marker that lists every event', async () => {
       renderTimeline({ ...config, overlays: [winners], markerOverlap: 'group' }, vi.fn(), twoGames);
       await waitFor(() => expect(screen.getAllByTestId('timeline-marker')).toHaveLength(1));
