@@ -174,16 +174,26 @@ The demo is a static build with made-up data that runs in the visitor's browser;
 
 **[BROWSER] once:** in the GitHub repo, **Settings → Pages → Build and deployment → Source: GitHub Actions**. After that, every push to `main` runs `.github/workflows/demo.yml` (web tests, `npm run build:demo`, deploy). The demo is at `https://bobbyjoecool.github.io/LensIQ/`. A run can also be started by hand from **Actions → Demo → Run workflow**.
 
-## 12. Scripted API access with a service token (once, optional)
+## 12. Scripted API access with service tokens (once per agent, optional)
 
-Scripts and agents (Claude included) can call the LensIQ API without a browser sign-in by using a Cloudflare Access **service token** (#68). Cloudflare swaps the token for the same kind of signed JWT a browser gets, so the API's check is unchanged and the token never reaches the container. It can do anything a signed-in browser can, including editing Notion rows, so treat it like a password.
+Scripts and agents (Claude included) can call the LensIQ API without a browser sign-in by using a Cloudflare Access **service token** (#68). Cloudflare swaps the token for the same kind of signed JWT a browser gets, so the API's check is unchanged and the token never reaches the container. A token can do anything a signed-in browser can, including editing Notion rows, so treat it like a password.
 
-**[BROWSER]** In Cloudflare Zero Trust:
+**Give each agent its own token** (`lensiq-claude`, `lensiq-chatgpt`, `lensiq-gemini`, one per script, and so on) instead of sharing one:
 
-1. **Access controls → Service credentials → Service Tokens → Create Service Token**. Name it `lensiq-automation` and pick a duration. Copy the **Client ID** and **Client Secret** now: the secret is shown once.
-2. **Access controls → Applications →** the LensIQ application **→ Policies → Add a policy**: Action **Service Auth**, Include rule **Service Token** → `lensiq-automation`. Save. Leave the existing Allow policy for your email as it is.
+- **Revoke one at a time.** If an agent misbehaves or its secret leaks, delete just its token; the others keep working.
+- **See who changed what.** Every write is logged with its caller, `service:<Client ID>`, and each Client ID matches one token name in Zero Trust. A shared token makes every agent look the same.
+- **Set lifetimes separately.** An agent you're only trying out can get a short duration.
 
-**[JANEWAY]** Put the values in `.env.automation` at the repo root (gitignored by the `.env.*` rule; never commit it):
+All tokens get the same full access; LensIQ has no per-token permissions. An agent can only use a token where it can run `scripts/lensiq-api.mjs` (a coding agent on Janeway or in its own cloud environment), not from a chat app in the browser.
+
+**[BROWSER]** Once, in Cloudflare Zero Trust: **Access controls → Applications →** the LensIQ application **→ Policies → Add a policy**: name it `Service tokens`, Action **Service Auth**, and save it after adding the first token below. Leave the existing Allow policy for your email as it is.
+
+**[BROWSER]** For each agent, in Cloudflare Zero Trust:
+
+1. **Access controls → Service credentials → Service Tokens → Create Service Token**. Name it after the agent (e.g. `lensiq-claude`) and pick a duration. Copy the **Client ID** and **Client Secret** now: the secret is shown once.
+2. Open the LensIQ application's `Service tokens` policy and add an Include rule **Service Token** → the new token. One policy holds every agent's token.
+
+**[JANEWAY]** Give the agent its values. The script reads them from the environment first, then from `.env.automation` at the repo root (gitignored by the `.env.*` rule; never commit it). Use `.env.automation` for the agent that works in this repo (Claude):
 
 ```bash
 cat > .env.automation <<'EOT'
@@ -195,9 +205,11 @@ chmod 600 .env.automation
 node scripts/lensiq-api.mjs databases
 ```
 
-`databases` should print the connected databases as JSON. `node scripts/lensiq-api.mjs help` lists every command (views, dashboards, export and import, and a raw `request` for any other route). Every write is logged with who made it: `service:<Client ID>` for the token, `user:<email>` for a browser.
+For any other agent, set `LENSIQ_URL`, `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` as environment variables where that agent runs; they take precedence over the file. Don't paste a secret into an agent's chat: putting it in the file or environment is enough for the script.
 
-**To revoke it**, delete the token (or the Service Auth policy) in Zero Trust. The script then exits with a "sign-in redirect" error instead of reaching LensIQ.
+`databases` should print the connected databases as JSON. `node scripts/lensiq-api.mjs help` lists every command (views, dashboards, export and import, and a raw `request` for any other route). Every write is logged with who made it: `service:<Client ID>` for a token, `user:<email>` for a browser.
+
+**To revoke an agent's access**, delete its token in Zero Trust (or remove it from the `Service tokens` policy). That agent's script then exits with a "sign-in redirect" error instead of reaching LensIQ; the other agents are unaffected. Deleting the policy cuts off every token at once.
 
 ## Troubleshooting
 
