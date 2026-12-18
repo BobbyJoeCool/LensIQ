@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { CellValue, Column, Row, TimelineConfig, TimelineOverlay } from '@lensiq/shared';
 import {
+  MIN_PX_PER_SHORT_YEAR,
+  MIN_PX_PER_YEAR,
+  chartWidth,
+  stepZoom,
+  zoomLabel,
   NOTION_HEX,
   TIMELINE_PALETTE,
   axisTicks,
@@ -510,5 +515,26 @@ describe('cleaning settings', () => {
       filterMode: 'and',
     };
     expect(cleanOverlay(o, new Set(['season', 'winner']))).toMatchObject({ at: 'season', colorBy: null, lanes: [{ columnId: 'winner' }], label: [], filters: [] });
+  });
+});
+
+describe('zoom (#82)', () => {
+  it('steps between Fit, 2×, 4×, 8× and 16×, stopping at the ends', () => {
+    expect(stepZoom(undefined, 1)).toBe(2);
+    expect(stepZoom(4, 1)).toBe(8);
+    expect(stepZoom(16, 1)).toBe(16);
+    expect(stepZoom(2, -1)).toBe(1);
+    expect(stepZoom(1, -1)).toBe(1);
+    expect(zoomLabel(1)).toBe('Fit');
+    expect(zoomLabel(8)).toBe('8×');
+  });
+
+  it('fits the room available, keeps a minimum width per year, and multiplies by the zoom', () => {
+    expect(chartWidth({ available: 1000, span: 100, yearAxis: true })).toBe(1000); // 100 years fit at 10px
+    expect(chartWidth({ available: 500, span: 100, yearAxis: true })).toBe(100 * MIN_PX_PER_YEAR); // wider than the room: scrolls
+    expect(chartWidth({ available: 500, span: 2, yearAxis: true })).toBe(2 * MIN_PX_PER_SHORT_YEAR); // room for months
+    expect(chartWidth({ available: 1000, span: 100, yearAxis: true, zoom: 4 })).toBe(4000);
+    expect(chartWidth({ available: 800, span: 5, yearAxis: false, zoom: 2 })).toBe(1600); // decimal axis
+    expect(chartWidth({ available: 800, span: 5, yearAxis: false, zoom: 3 as never })).toBe(800); // unknown level: fit
   });
 });

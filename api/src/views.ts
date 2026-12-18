@@ -80,6 +80,7 @@ export function checkConfig(type: ViewType, config: unknown): ViewConfig {
   if (type === 'table' && !Array.isArray(c.hidden)) fail('hidden must be a list');
   if (type === 'board' && !Array.isArray(c.cardFields)) fail('cardFields must be a list');
   if (type === 'chart' && !['bar', 'line', 'area', 'pie', 'stat'].includes(c.chartType as string)) fail('unknown chart type');
+  if (type === 'chart') checkBreakouts(c.breakouts, fail);
   if (type === 'timeline') checkTimeline(c, fail);
   if (JSON.stringify(c).length > MAX_CONFIG_BYTES) fail('too large');
   return c as unknown as ViewConfig;
@@ -90,6 +91,33 @@ const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
 const isColumnRef = (v: unknown) => v === null || v === undefined || typeof v === 'string';
 const isBound = (v: unknown) => v === null || v === undefined || (typeof v === 'number' && Number.isFinite(v));
 
+/** Most break-outs one chart can have, and most parts in one break-out (#81). */
+export const MAX_BREAKOUTS = 10;
+export const MAX_BREAKOUT_PARTS = 8;
+
+/**
+ * Chart break-outs (#81): a list of `{ id, categories, parts }`, each part a
+ * named set of conditions. Missing is fine (no break-outs).
+ * @param b The `breakouts` value sent.
+ * @param fail Throws the 400 error with a reason.
+ */
+function checkBreakouts(b: unknown, fail: (why: string) => never): void {
+  if (b === undefined) return;
+  if (!isList(b)) fail('breakouts must be a list');
+  if (b.length > MAX_BREAKOUTS) fail(`a chart can have up to ${MAX_BREAKOUTS} break-outs`);
+  for (const x of b) {
+    if (!isObject(x) || typeof x.id !== 'string') fail('each break-out must be an object with an id');
+    if (!isList(x.categories) || !x.categories.every((k) => typeof k === 'string')) fail('break-out categories must be a list of category keys');
+    if (!isList(x.parts)) fail('break-out parts must be a list');
+    if (x.parts.length > MAX_BREAKOUT_PARTS) fail(`a break-out can have up to ${MAX_BREAKOUT_PARTS} parts`);
+    for (const p of x.parts) {
+      if (!isObject(p) || typeof p.id !== 'string' || typeof p.name !== 'string') fail('each break-out part needs an id and a name');
+      if (!isList(p.filters)) fail('break-out part filters must be a list');
+      if (p.filterMode !== 'and' && p.filterMode !== 'or') fail('break-out part filterMode must be "and" or "or"');
+    }
+  }
+}
+
 /** Timeline settings (#69): the shapes the web app relies on. Column IDs that no longer exist are flagged there, not here. */
 function checkTimeline(c: Record<string, unknown>, fail: (why: string) => never): void {
   for (const key of ['start', 'end', 'laneBy', 'laneOrder', 'color', 'marker']) {
@@ -97,6 +125,7 @@ function checkTimeline(c: Record<string, unknown>, fail: (why: string) => never)
   }
   if (c.numberScale !== undefined && c.numberScale !== 'whole' && c.numberScale !== 'decimal') fail('numberScale must be "whole" or "decimal"');
   if (c.markerOverlap !== undefined && !['stack', 'side', 'group'].includes(c.markerOverlap as string)) fail('markerOverlap must be "stack", "side" or "group"');
+  if (c.zoom !== undefined && ![1, 2, 4, 8, 16].includes(c.zoom as number)) fail('zoom must be 1, 2, 4, 8 or 16');
   if (!isList(c.label) || !c.label.every((x) => typeof x === 'string')) fail('label must be a list of column IDs');
   if (c.range !== undefined && (!isObject(c.range) || !isBound(c.range.from) || !isBound(c.range.to))) fail('range must be { from, to } with numbers or null');
   if (!isList(c.overlays)) fail('overlays must be a list');

@@ -1,5 +1,5 @@
 import { Suspense, lazy, useState } from 'react';
-import type { BoardConfig, CalendarConfig, CellValue, ChartConfig, Column, TableConfig, TimelineConfig, View, ViewConfig } from '@lensiq/shared';
+import type { BoardConfig, CalendarConfig, CellValue, ChartConfig, Column, Row, TableConfig, TimelineConfig, View, ViewConfig } from '@lensiq/shared';
 import { CellContext } from '../cellContext';
 import { ConflictDialog } from '../components/ConflictDialog';
 import { DatabaseTable } from '../components/DatabaseTable';
@@ -12,12 +12,14 @@ import { CalendarView } from './components/CalendarView';
 import { FilterMenu } from './components/FilterMenu';
 import { BoardSettings, CalendarSettings, ChartSettings, PropertiesMenu } from './components/SettingsMenus';
 import { HighlightMenu } from './components/HighlightMenu';
+import { BreakoutMenu } from './components/BreakoutMenu';
+import { breakoutsApply } from './chart';
 import { OverlaySettings, TimelineSettings } from './components/TimelineSettings';
 import { TimelineView } from './components/TimelineView';
 import { SortMenu } from './components/SortMenu';
 import { Chip } from '../components/cells/Cell';
 import { cleanHighlights, colorByColumn, highlightColumns, legendOptions } from './highlight';
-import { applyQuery } from './query';
+import { applyQuery, columnKind } from './query';
 import { cleanOverlay, cleanTimeline, overlayColumns, timelineColumns } from './timeline';
 import { useViewActions } from './useViews';
 
@@ -40,7 +42,8 @@ export function referencedColumns(view: View): string[] {
   }
   if (view.type === 'chart') {
     const c = view.config as ChartConfig;
-    return [c.chartType !== 'stat' ? c.x : null, c.aggregation !== 'count' ? c.y : null, c.splitBy].filter((x): x is string => !!x);
+    const breakoutCols = (c.breakouts ?? []).flatMap((b) => b.parts.flatMap((p) => p.filters.map((f) => f.columnId)));
+    return [c.chartType !== 'stat' ? c.x : null, c.aggregation !== 'count' ? c.y : null, c.splitBy, ...breakoutCols].filter((x): x is string => !!x);
   }
   if (view.type === 'timeline') return timelineColumns(view.config as TimelineConfig);
   return [];
@@ -100,7 +103,25 @@ export function cleanConfig(view: View, columns: Column[], overlayCols: OverlayC
     x: c.x && ok.has(c.x) ? c.x : null,
     y: c.y && ok.has(c.y) ? c.y : null,
     splitBy: c.splitBy && ok.has(c.splitBy) ? c.splitBy : null,
+    ...(c.breakouts
+      ? { breakouts: c.breakouts.map((b) => ({ ...b, parts: b.parts.map((p) => ({ ...p, filters: p.filters.filter((f) => ok.has(f.columnId)) })) })) }
+      : {}),
   };
+}
+
+/**
+ * Whether the chart toolbar offers Break out (#81): bar and donut charts with
+ * a non-date x-axis, or any bar/donut chart that already has break-outs (so
+ * they can be removed).
+ * @param config The chart settings.
+ * @param columns The database's columns.
+ * @param rows The database's rows (a formula's kind depends on its values).
+ * @returns True to show the menu.
+ */
+export function showBreakouts(config: ChartConfig, columns: Column[], rows: Row[]): boolean {
+  const x = columns.find((c) => c.id === config.x);
+  const xIsTime = x ? columnKind(x, rows) === 'date' : false;
+  return breakoutsApply(config, xIsTime) || ((config.breakouts?.length ?? 0) > 0 && (config.chartType === 'bar' || config.chartType === 'pie'));
 }
 
 /**
@@ -166,6 +187,15 @@ export function ViewHost({ view, compact = false }: { view: View; compact?: bool
           )}
           {view.type === 'board' && <BoardSettings columns={columns} config={config as BoardConfig} onChange={setConfig} />}
           {view.type === 'chart' && <ChartSettings columns={columns} rows={allRows} config={config as ChartConfig} onChange={setConfig} />}
+          {view.type === 'chart' && showBreakouts(config as ChartConfig, columns, allRows) && (
+            <BreakoutMenu
+              xColumn={columns.find((c) => c.id === (config as ChartConfig).x) ?? null}
+              columns={columns}
+              rows={allRows}
+              breakouts={(config as ChartConfig).breakouts ?? []}
+              onChange={(breakouts) => setConfig({ ...(config as ChartConfig), breakouts })}
+            />
+          )}
           {view.type === 'calendar' && <CalendarSettings columns={columns} config={config as CalendarConfig} onChange={setConfig} />}
           {view.type === 'timeline' && <TimelineSettings columns={columns} rows={allRows} config={config as TimelineConfig} onChange={setConfig} />}
           {view.type === 'timeline' && <OverlaySettings databaseId={view.databaseId} config={config as TimelineConfig} onChange={setConfig} />}
@@ -221,7 +251,15 @@ export function ViewHost({ view, compact = false }: { view: View; compact?: bool
         />
       )}
       {view.type === 'calendar' && <CalendarView columns={columns} rows={rows} config={config as CalendarConfig} editing={editing} onOpenRow={openRow} onCreate={create} compact={compact} />}
-      {view.type === 'timeline' && <TimelineView databaseId={view.databaseId} columns={columns} rows={rows} config={config as TimelineConfig} onOpenRow={openRow} compact={compact} />}
+      {view.type === 'timeline' && <TimelineView
+          databaseId={view.databaseId}
+          columns={columns}
+          rows={rows}
+          config={config as TimelineConfig}
+          onOpenRow={openRow}
+          compact={compact}
+          onZoom={compact ? undefined : (zoom) => setConfig({ ...(config as TimelineConfig), zoom })}
+        />}
       {view.type === 'board' && <BoardView columns={columns} rows={rows} config={config as BoardConfig} editing={editing} onOpenRow={openRow} onCreate={create} compact={compact} />}
       {view.type === 'chart' && (
         <Suspense fallback={<p className="p-4 text-sm text-slate-500">Loading chart…</p>}>

@@ -7,7 +7,7 @@
  * decimal years (2026-07-02 is about 2026.5), so number and date values from
  * different databases (an overlay's Season next to an era's dates) line up.
  */
-import type { CellValue, Column, NotionColor, Row, SelectOption, TimelineConfig, TimelineMarkerStyle, TimelineOverlay } from '@lensiq/shared';
+import type { CellValue, Column, NotionColor, Row, SelectOption, TimelineConfig, TimelineMarkerStyle, TimelineZoom, TimelineOverlay } from '@lensiq/shared';
 import { applyQuery, cellNumber, cellText, toDay } from './query';
 
 /** Bar colors when no color column gives one: the chart palette's light-mode slots. */
@@ -614,4 +614,47 @@ export function cleanOverlay(overlay: TimelineOverlay, ok: Set<string>): Timelin
     label: overlay.label.filter((id) => ok.has(id)),
     filters: overlay.filters.filter((f) => ok.has(f.columnId)),
   };
+}
+
+/** Zoom levels (#82), in order: fit, then 2× to 16× the fitted width. */
+export const ZOOM_LEVELS: readonly TimelineZoom[] = [1, 2, 4, 8, 16];
+
+/**
+ * How a zoom level reads in the settings and on the chart.
+ * @param zoom The level.
+ * @returns "Fit" for 1, else e.g. "4×".
+ */
+export const zoomLabel = (zoom: TimelineZoom) => (zoom === 1 ? 'Fit' : `${zoom}×`);
+
+/**
+ * The next zoom level in or out (#82), staying within the levels.
+ * @param zoom The current level (missing or unknown counts as fit).
+ * @param by 1 to zoom in, -1 to zoom out.
+ * @returns The new level.
+ */
+export function stepZoom(zoom: TimelineZoom | undefined, by: 1 | -1): TimelineZoom {
+  const i = Math.max(0, ZOOM_LEVELS.indexOf(zoom ?? 1));
+  return ZOOM_LEVELS[Math.max(0, Math.min(ZOOM_LEVELS.length - 1, i + by))]!;
+}
+
+/** Narrowest a year may be drawn; past this the chart scrolls sideways. */
+export const MIN_PX_PER_YEAR = 9;
+/** Narrowest a year may be drawn when the whole range is under three years. */
+export const MIN_PX_PER_SHORT_YEAR = 480;
+
+/**
+ * Width of the chart area in pixels (#69, #82). At fit it fills the room
+ * available, but a year axis never gets narrower than a minimum per year (a
+ * few pixels for a century, room for months under three years); zoom then
+ * multiplies that fitted width, and the chart scrolls sideways.
+ * @param input.available Pixels available beside the lane names.
+ * @param input.span Length of the axis, in years for a year axis.
+ * @param input.yearAxis Whether the axis is in years (numbers or dates).
+ * @param input.zoom Zoom level; missing means fit.
+ * @returns The width, rounded to whole pixels.
+ */
+export function chartWidth({ available, span, yearAxis, zoom }: { available: number; span: number; yearAxis: boolean; zoom?: TimelineZoom }): number {
+  const pxPerYear = span < 3 ? MIN_PX_PER_SHORT_YEAR : MIN_PX_PER_YEAR;
+  const fit = yearAxis ? Math.max(available, span * pxPerYear) : available;
+  return Math.round(fit * (ZOOM_LEVELS.includes(zoom ?? 1) ? (zoom ?? 1) : 1));
 }

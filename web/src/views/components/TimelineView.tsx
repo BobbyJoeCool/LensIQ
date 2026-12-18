@@ -1,11 +1,11 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
-import type { Column, Row, TimelineConfig } from '@lensiq/shared';
+import type { Column, Row, TimelineConfig, TimelineZoom } from '@lensiq/shared';
 import { api } from '../../api';
 import { useIsDesktop } from '../../hooks';
 import { useOtherDatabaseRows } from '../../useDatabaseRows';
-import { MARKER_DEFAULT, axisTicks, buildTimeline, type OverlayInput, type TimelineBar, type TimelineMarker } from '../timeline';
+import { MARKER_DEFAULT, ZOOM_LEVELS, axisTicks, buildTimeline, chartWidth, stepZoom, zoomLabel, type OverlayInput, type TimelineBar, type TimelineMarker } from '../timeline';
 
 const AXIS_H = 28;
 const SUB_H = 24;
@@ -13,10 +13,6 @@ const BAR_H = 18;
 const LANE_PAD = 4;
 /** Distance between the centers of markers that share a spot (stacked or side by side). */
 const MARKER_STEP = 12;
-/** Narrowest a year may be drawn; past this the chart scrolls sideways. */
-const MIN_PX_PER_YEAR = 9;
-/** Narrowest a year may be drawn when the whole range is under three years. */
-const MIN_PX_PER_SHORT_YEAR = 480;
 
 interface Props {
   databaseId: string;
@@ -25,6 +21,8 @@ interface Props {
   config: TimelineConfig;
   onOpenRow: (rowId: string) => void;
   compact?: boolean;
+  /** Saves a new zoom level (#82); without it (dashboard tiles) the zoom buttons are hidden. */
+  onZoom?: (zoom: TimelineZoom) => void;
 }
 
 interface Tip {
@@ -36,8 +34,11 @@ interface Tip {
   pinned: boolean;
 }
 
-/** Width of an element, kept up to date. A callback ref, so it follows the element when it first appears. */
-function useWidth(): [(el: HTMLDivElement | null) => void, number] {
+/**
+ * Width of an element, kept up to date. A callback ref, so it follows the element when it first appears.
+ * @returns The callback ref, the width in pixels, and the element.
+ */
+function useWidth(): [(el: HTMLDivElement | null) => void, number, HTMLDivElement | null] {
   const [el, setEl] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
@@ -48,7 +49,7 @@ function useWidth(): [(el: HTMLDivElement | null) => void, number] {
     ro.observe(el);
     return () => ro.disconnect();
   }, [el]);
-  return [setEl, width];
+  return [setEl, width, el];
 }
 
 /**
@@ -57,10 +58,12 @@ function useWidth(): [(el: HTMLDivElement | null) => void, number] {
  * top while the chart scrolls; hover or tap shows details, and clicking a
  * bar opens its row.
  */
-export function TimelineView({ databaseId, columns, rows, config, onOpenRow, compact }: Props) {
+export function TimelineView({ databaseId, columns, rows, config, onOpenRow, compact, onZoom }: Props) {
   const isDesktop = useIsDesktop();
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
-  const [scrollRef, width] = useWidth();
+  const [scrollRef, width, scrollEl] = useWidth();
+  /** Where the middle of the visible chart was (0..1 of its width) before a zoom, to keep it there after. */
+  const zoomAnchor = useRef<number | null>(null);
   const [tip, setTip] = useState<Tip | null>(null);
 
   const laneColumn = columns.find((c) => c.id === config.laneBy);
@@ -106,6 +109,14 @@ export function TimelineView({ databaseId, columns, rows, config, onOpenRow, com
     };
   }, [tip?.pinned]);
 
+  // After a zoom (#82), scroll so the spot that was in the middle stays in the middle.
+  useLayoutEffect(() => {
+    const ratio = zoomAnchor.current;
+    if (!scrollEl || ratio === null) return;
+    zoomAnchor.current = null;
+    scrollEl.scrollLeft = Math.max(0, ratio * scrollEl.scrollWidth - scrollEl.clientWidth / 2);
+  }, [config.zoom, scrollEl]);
+
   const startColumn = columns.find((c) => c.id === config.start);
   if (!startColumn) {
     return (
@@ -120,8 +131,8 @@ export function TimelineView({ databaseId, columns, rows, config, onOpenRow, com
   const span = domain ? domain.to - domain.from : 1;
   const available = Math.max(200, (width || 800) - labelW - 2);
   // Short year ranges (a roadmap) get room for month ticks; long ones (a century) at least a few pixels a year.
-  const pxPerYear = span < 3 ? MIN_PX_PER_SHORT_YEAR : MIN_PX_PER_YEAR;
-  const chartW = Math.round(model.yearAxis ? Math.max(available, span * pxPerYear) : available);
+  const zoom = config.zoom ?? 1;
+  const chartW = chartWidth({ available, span, yearAxis: model.yearAxis, zoom });
   const x = (v: number) => (domain ? ((v - domain.from) / span) * chartW : 0);
   // A bar's box, clipped to the axis where a range cuts through it. Only the minimum
   // width of a point bar is nudged inward, so one at the axis end stays visible.
@@ -223,11 +234,38 @@ export function TimelineView({ databaseId, columns, rows, config, onOpenRow, com
 
   const empty = model.lanes.length === 0;
 
+  /**
+   * Zooms one level in or out and saves it (#82), remembering the middle of the view.
+   * @param by 1 to zoom in, -1 to zoom out.
+   */
+  const zoomBy = (by: 1 | -1) => {
+    const next = stepZoom(config.zoom, by);
+    if (next === zoom || !onZoom) return;
+    if (scrollEl && scrollEl.scrollWidth > 0) zoomAnchor.current = (scrollEl.scrollLeft + scrollEl.clientWidth / 2) / scrollEl.scrollWidth;
+    onZoom(next);
+  };
+  const zoomButton =
+    'flex min-h-11 min-w-11 items-center justify-center rounded-md border border-slate-300 text-base text-slate-700 hover:bg-slate-100 disabled:opacity-40 md:min-h-8 md:min-w-8 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800';
+
   return (
     <div className={`flex flex-col gap-2 ${compact ? 'md:min-h-0 md:flex-1' : ''}`} data-testid="timeline">
+      {onZoom && !empty && (
+        <div className="flex items-center gap-1 self-end" role="group" aria-label="Zoom">
+          <button type="button" aria-label="Zoom out" className={zoomButton} disabled={zoom === ZOOM_LEVELS[0]} onClick={() => zoomBy(-1)}>
+            −
+          </button>
+          <span className="min-w-10 text-center text-sm text-slate-600 tabular-nums dark:text-slate-300" data-testid="timeline-zoom">
+            {zoomLabel(zoom)}
+          </span>
+          <button type="button" aria-label="Zoom in" className={zoomButton} disabled={zoom === ZOOM_LEVELS.at(-1)} onClick={() => zoomBy(1)}>
+            +
+          </button>
+        </div>
+      )}
       <div
         ref={scrollRef}
-        className={`overflow-auto rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 ${compact ? 'max-h-[60vh] md:max-h-none md:min-h-0' : 'max-h-[75vh]'}`}
+        data-testid="timeline-scroll"
+        className={`timeline-scroll overflow-auto rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 ${compact ? 'max-h-[60vh] md:max-h-none md:min-h-0' : 'max-h-[75vh]'}`}
       >
         {empty ? (
           <p className="p-8 text-center text-sm text-slate-500">{rows.length === 0 ? 'No rows to show.' : 'Nothing to show in this range.'}</p>

@@ -286,6 +286,25 @@ export function buildSample(now = new Date()): { databases: DemoDatabase[]; view
     view('v-jobs-board', JOBS_ID, 'Pipeline', 'board', { ...base, groupBy: 'status', cardFields: ['role', 'next'], hideEmptyGroups: false }),
     view('v-jobs-weekly', JOBS_ID, 'Applications per week', 'chart', { ...chartBase, chartType: 'bar', x: 'applied', dateGrouping: 'week', splitBy: 'remote', stacked: true, showValues: 'value' }),
     view('v-jobs-status', JOBS_ID, 'By status', 'chart', { ...chartBase, chartType: 'pie', x: 'status', showValues: 'value', showTotal: true }),
+    // Break-out (#81): Applied split by how long ago, next to the other statuses.
+    view('v-jobs-age', JOBS_ID, 'Applied by age', 'chart', {
+      ...chartBase,
+      chartType: 'bar',
+      x: 'status',
+      showValues: 'value',
+      showTotal: true,
+      breakouts: [
+        {
+          id: 'bo-applied',
+          categories: ['st-applied'],
+          parts: [
+            { id: 'p-week', name: 'This week', filterMode: 'and', filters: [{ id: 'f7', columnId: 'applied', op: 'past_days', value: 7 }] },
+            { id: 'p-last', name: 'Last week', filterMode: 'and', filters: [{ id: 'f8', columnId: 'applied', op: 'past_days', value: 14 }] },
+            { id: 'p-older', name: '2+ weeks', filterMode: 'and', filters: [] },
+          ],
+        },
+      ],
+    }),
     view('v-jobs-salary', JOBS_ID, 'Average salary', 'chart', { ...chartBase, chartType: 'stat', aggregation: 'avg', y: 'salary', filters: [{ id: 'f1', columnId: 'status', op: 'none_of', value: ['st-rejected', 'st-wish'] }] }),
     // Color rows by Status (#64): the legend shows the colors, so the Status column is hidden.
     view('v-jobs-next', JOBS_ID, 'Next step this week', 'table', { ...base, filters: [{ id: 'f2', columnId: 'next', op: 'next_days', value: 7 }], sorts: [{ columnId: 'next', direction: 'asc' }], hidden: ['status', 'posting', 'tags', 'contacts', 'salary', 'days', 'remote'], colorBy: 'status' }),
