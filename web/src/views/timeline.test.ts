@@ -454,6 +454,10 @@ describe('axisTicks', () => {
     expect(niceStep(107, 10)).toBe(20);
     expect(niceStep(9, 10)).toBe(1);
     expect(niceStep(0.9, 10)).toBeCloseTo(0.1, 10);
+    // A step that is exactly a negative power of ten stays that step on every engine (#84).
+    expect(niceStep(0.0004, 4)).toBe(0.0001);
+    expect(niceStep(0.003, 3)).toBe(0.001);
+    expect(niceStep(0.00005, 5)).toBe(0.00001);
   });
 
   it('ticks whole years, never at fractions', () => {

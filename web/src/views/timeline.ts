@@ -530,10 +530,28 @@ export function buildTimeline({ rows, columns, config, laneTitles = new Map(), o
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-/** A "nice" step (1, 2 or 5 times a power of ten) that gives at most `maxTicks` ticks over `span`. */
+/**
+ * 10 to a whole-number power, correctly rounded on every JavaScript engine.
+ * `10 ** -4` is not: some V8 versions (Node 22) give 0.00009999999999999999.
+ * A negative power is computed as 1 over an exact integer instead (#84).
+ *
+ * @param exponent - A whole number.
+ * @returns 10 to that power.
+ */
+function pow10(exponent: number): number {
+  return exponent < 0 ? 1 / 10 ** -exponent : 10 ** exponent;
+}
+
+/**
+ * A "nice" step (1, 2 or 5 times a power of ten) that gives at most `maxTicks` ticks over `span`.
+ *
+ * @param span - The width of the range to tick.
+ * @param maxTicks - The most ticks wanted.
+ * @returns The step.
+ */
 export function niceStep(span: number, maxTicks: number): number {
   const raw = span / Math.max(1, maxTicks);
-  const power = 10 ** Math.floor(Math.log10(raw));
+  const power = pow10(Math.floor(Math.log10(raw)));
   for (const m of [1, 2, 5, 10]) if (m * power >= raw) return m * power;
   return 10 * power;
 }
