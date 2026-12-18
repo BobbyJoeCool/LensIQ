@@ -409,9 +409,19 @@ describe('categoryAxis (#87)', () => {
 
   it('follows a fixed setting and gives each angled name a minimum room', () => {
     expect(categoryAxis(['A'], 600, '90')).toMatchObject({ angle: 90, height: AXIS_CHAR_PX + 14 });
-    expect(categoryAxis(names, 300, '45').minWidth).toBe(43 * 20 + 84);
+    const tilted = categoryAxis(names, 300, '45');
+    expect(tilted.minWidth).toBe(43 * 20 + 84 + tilted.leftPad);
     expect(categoryAxis(names, 300, '90').minWidth).toBe(43 * 16 + 84);
     expect(categoryAxis(names, 1000, 'flat')).toMatchObject({ angle: 0, minWidth: 0 });
+  });
+
+  it('makes room on the left for a long first name at 45°, not for a short one or at 90°', () => {
+    const long = ['Providence Steam Roller', ...names]; // 23 characters: 161px, capped at 160
+    expect(categoryAxis(long, 1000, '45').leftPad).toBe(Math.ceil(MAX_AXIS_LABEL_PX * Math.SQRT1_2) - 64);
+    expect(categoryAxis(long, 300, '45').minWidth).toBe(44 * 20 + 84 + categoryAxis(long, 300, '45').leftPad);
+    expect(categoryAxis(['Bills', ...names], 1000, '45').leftPad).toBe(0);
+    expect(categoryAxis(long, 1000, '90').leftPad).toBe(0);
+    expect(categoryAxis(long, 1000, 'flat').leftPad).toBe(0);
   });
 
   it('caps the room long names take', () => {

@@ -284,7 +284,7 @@ function renderChart(result: Extract<ChartResult, { kind: 'series' }>, config: C
     const Chart = config.chartType === 'line' ? LineChart : AreaChart;
     const pointLabels = labels.mode !== 'off' && data.length <= MAX_LABELED_POINTS;
     return (
-      <Chart data={data} margin={{ top: pointLabels ? 20 : 8, right: 12, bottom: 4, left: 4 }}>
+      <Chart data={data} margin={{ top: pointLabels ? 20 : 8, right: 12, bottom: 4, left: 4 + (axis?.leftPad ?? 0) }}>
         {grid}
         {axis ? (
           <XAxis dataKey="label" tick={categoryTick(axis, data.map((p) => p.key))} interval={0} height={axis.height} tickLine={false} axisLine={{ stroke: 'var(--chart-grid)' }} />
@@ -332,7 +332,7 @@ function renderChart(result: Extract<ChartResult, { kind: 'series' }>, config: C
     <BarChart
       data={data}
       layout={horizontal ? 'vertical' : 'horizontal'}
-      margin={{ top: labeled && !horizontal ? 20 : 8, right: endLabelRoom, bottom: 4, left: 4 }}
+      margin={{ top: labeled && !horizontal ? 20 : 8, right: endLabelRoom, bottom: 4, left: 4 + (axis?.leftPad ?? 0) }}
       barCategoryGap="20%"
       barGap={2}
     >

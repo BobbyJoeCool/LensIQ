@@ -599,13 +599,19 @@ export interface CategoryAxis {
   minWidth: number;
   /** Longest a name can be drawn, in pixels; longer names end in "…". */
   maxLabelPx: number;
+  /** Extra room left of the y-axis, so a long first name turned 45° isn't cut off. */
+  leftPad: number;
 }
+
+/** Room left of the first tick that the y-axis already gives a 45° name, in pixels. */
+const Y_AXIS_ROOM_PX = 64;
 
 /**
  * Lays out the category names under a vertical bar, line or area chart (#87).
  * Every name is drawn. Auto stays flat when the longest name fits its
  * category's room and turns names 45° when it doesn't; angled names get a
- * minimum room each, so a crowded chart scrolls sideways instead of overlapping.
+ * minimum room each, so a crowded chart scrolls sideways instead of overlapping,
+ * and a long first name turned 45° gets room on the left so it isn't cut off.
  * @param labels The category names, in order.
  * @param width The chart's width in pixels; 0 when not yet measured (auto then stays flat).
  * @param setting The chart's label angle setting; missing means auto.
@@ -616,12 +622,16 @@ export function categoryAxis(labels: string[], width: number, setting: ChartLabe
   const slot = Math.max(0, width - AXIS_GUTTER_PX) / n;
   const longest = Math.min(MAX_AXIS_LABEL_PX, Math.max(0, ...labels.map((l) => l.length * AXIS_CHAR_PX)));
   const angle: CategoryAxis['angle'] = setting === '45' ? 45 : setting === '90' ? 90 : setting === 'flat' ? 0 : width === 0 || longest + 8 <= slot ? 0 : 45;
-  if (angle === 0) return { angle, height: 30, minWidth: 0, maxLabelPx: width === 0 ? MAX_AXIS_LABEL_PX : Math.max(3 * AXIS_CHAR_PX, slot - 6) };
+  if (angle === 0) return { angle, height: 30, minWidth: 0, maxLabelPx: width === 0 ? MAX_AXIS_LABEL_PX : Math.max(3 * AXIS_CHAR_PX, slot - 6), leftPad: 0 };
+  // A 45° name ends at its tick and runs down-left; the first one can reach past the y-axis.
+  const firstPx = Math.min(MAX_AXIS_LABEL_PX, (labels[0]?.length ?? 0) * AXIS_CHAR_PX);
+  const leftPad = angle === 45 ? Math.max(0, Math.ceil(firstPx * Math.SQRT1_2) - Y_AXIS_ROOM_PX) : 0;
   return {
     angle,
     height: Math.round(angle === 45 ? longest * Math.SQRT1_2 + 18 : longest + 14),
-    minWidth: n * MIN_SLOT_PX[angle] + AXIS_GUTTER_PX,
+    minWidth: n * MIN_SLOT_PX[angle] + AXIS_GUTTER_PX + leftPad,
     maxLabelPx: MAX_AXIS_LABEL_PX,
+    leftPad,
   };
 }
 
