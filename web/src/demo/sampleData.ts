@@ -2,7 +2,7 @@
  * Fictional sample data for the public demo (Q22). Dates are relative to
  * today so the demo always looks current. No real data, no Notion.
  */
-import type { CellValue, Column, Dashboard, DatabaseDetail, Row, SelectOption, View } from '@lensiq/shared';
+import type { CellValue, Column, Dashboard, DatabaseDetail, Folder, Row, SelectOption, View } from '@lensiq/shared';
 import { addDays, dayOf } from '../views/query';
 
 export interface DemoDatabase {
@@ -21,6 +21,8 @@ export const BILLS_ID = 'demo-bills';
 export const PROJECTS_ID = 'demo-projects';
 export const PHASES_ID = 'demo-phases';
 export const MILESTONES_ID = 'demo-milestones';
+/** The demo's sample sidebar folder (#79). */
+export const ROADMAP_FOLDER_ID = 'demo-folder-roadmap';
 
 const status = {
   wish: opt('st-wish', 'Wishlist', 'gray'),
@@ -111,7 +113,7 @@ export function computeDays(row: Row, today = dayOf(new Date())): Row {
   return { ...row, cells: { ...row.cells, days: { kind: 'number', value: days } } };
 }
 
-export function buildSample(now = new Date()): { databases: DemoDatabase[]; views: View[]; dashboards: Dashboard[] } {
+export function buildSample(now = new Date()): { databases: DemoDatabase[]; views: View[]; dashboards: Dashboard[]; folders: Folder[] } {
   const today = dayOf(now);
   const ago = (n: number) => addDays(today, -n);
   const ahead = (n: number) => addDays(today, n);
@@ -250,8 +252,8 @@ export function buildSample(now = new Date()): { databases: DemoDatabase[]; view
     milestone('1.0 release', 'Design system', -12, 'launch'),
   ];
 
-  const db = (id: string, name: string, columns: Column[], rows: DemoDatabase['rows']): DemoDatabase => ({
-    detail: { id, databaseId: id, name, lastSyncedAt: iso, rowCount: rows.length, schema: { columns } },
+  const db = (id: string, name: string, columns: Column[], rows: DemoDatabase['rows'], folderId: string | null = null): DemoDatabase => ({
+    detail: { id, databaseId: id, name, lastSyncedAt: iso, rowCount: rows.length, folderId, schema: { columns } },
     rows,
   });
 
@@ -359,11 +361,13 @@ export function buildSample(now = new Date()): { databases: DemoDatabase[]; view
       db(JOBS_ID, 'Job Search Tracker', jobColumns, jobRows),
       db(BILLS_ID, 'Household Bills', billColumns, billRows),
       db(CONTACTS_ID, 'Contacts', contactColumns, contacts),
-      db(PHASES_ID, 'Roadmap Phases', phaseColumns, phaseRows),
-      db(PROJECTS_ID, 'Projects', projectColumns, projects),
-      db(MILESTONES_ID, 'Milestones', milestoneColumns, milestoneRows),
+      db(PHASES_ID, 'Roadmap Phases', phaseColumns, phaseRows, ROADMAP_FOLDER_ID),
+      db(PROJECTS_ID, 'Projects', projectColumns, projects, ROADMAP_FOLDER_ID),
+      db(MILESTONES_ID, 'Milestones', milestoneColumns, milestoneRows, ROADMAP_FOLDER_ID),
     ],
     views,
     dashboards,
+    // A sample sidebar folder (#79) holding the roadmap databases.
+    folders: [{ id: ROADMAP_FOLDER_ID, name: 'Planning', position: 0, createdAt: iso, updatedAt: iso }],
   };
 }

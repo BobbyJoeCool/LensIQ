@@ -279,7 +279,7 @@ describe('export and import (#38)', () => {
     const app2 = buildServer({ store: new Store(':memory:'), notion: new FixtureNotionSource(), access: null });
     await app2.inject({ method: 'POST', url: '/api/databases', payload: { idOrUrl: JOB_SEARCH_DB_ID } });
     const res = await app2.inject({ method: 'POST', url: '/api/import', payload: file });
-    expect(res.json()).toEqual({ viewsCreated: 1, dashboardsCreated: 1, viewsSkipped: 1 });
+    expect(res.json()).toEqual({ viewsCreated: 1, dashboardsCreated: 1, viewsSkipped: 1, foldersCreated: 0 });
     const dashes = (await app2.inject({ method: 'GET', url: '/api/dashboards' })).json<Dashboard[]>();
     const views2 = (await app2.inject({ method: 'GET', url: '/api/views' })).json<View[]>();
     expect(dashes[0]!.tiles).toHaveLength(1);

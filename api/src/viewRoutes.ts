@@ -8,6 +8,7 @@ import type {
   UpdateViewRequest,
 } from '@lensiq/shared';
 import { AppError } from './errors.js';
+import { FolderRepo } from './folders.js';
 import type { Store } from './store.js';
 import { DashboardRepo, VIEW_TYPES, ViewRepo, defaultConfig } from './views.js';
 
@@ -129,17 +130,27 @@ export function registerViewRoutes(app: FastifyInstance, store: Store): void {
     return reply.code(204).send();
   });
 
-  /** Every view and dashboard as one JSON file (#38, Q24). Row data stays in Notion. */
+  /** Every view, dashboard and sidebar folder as one JSON file (#38, Q24, #79). Row data stays in Notion. */
   app.get('/api/export', async (_req, reply) => {
     const r = repos();
-    const file: ExportFile = { app: 'lensiq', version: 1, exportedAt: new Date().toISOString(), views: r.views.list(), dashboards: r.dashboards.list() };
+    const file: ExportFile = {
+      app: 'lensiq',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      views: r.views.list(),
+      dashboards: r.dashboards.list(),
+      folders: new FolderRepo(store.db).list(),
+      databaseFolders: store.listDatabases().flatMap((d) => (d.folderId ? [{ databaseId: d.id, folderId: d.folderId }] : [])),
+    };
     return reply.header('Content-Disposition', `attachment; filename="lensiq-views-${file.exportedAt.slice(0, 10)}.json"`).send(file);
   });
 
   /**
-   * Adds the views and dashboards from an export. Views get new IDs; views for
-   * databases that aren't connected here are skipped, and so are the tiles
-   * that pointed at them. Nothing existing is changed or removed.
+   * Adds the views, dashboards and sidebar folders from an export. Views and
+   * folders get new IDs; views for databases that aren't connected here are
+   * skipped, and so are the tiles that pointed at them. A connected database
+   * goes into its imported folder only if it isn't in a folder already (#79).
+   * Nothing else that exists is changed or removed.
    */
   app.post<{ Body: ExportFile }>(
     '/api/import',
@@ -150,7 +161,8 @@ export function registerViewRoutes(app: FastifyInstance, store: Store): void {
         throw new AppError(400, 'bad_import', 'That file isn’t a LensIQ export.');
       }
       const r = repos();
-      const result: ImportResult = { viewsCreated: 0, dashboardsCreated: 0, viewsSkipped: 0 };
+      const result: ImportResult = { viewsCreated: 0, dashboardsCreated: 0, viewsSkipped: 0, foldersCreated: 0 };
+      const folders = new FolderRepo(store.db);
       const idMap = new Map<string, string>();
       store.db.transaction(() => {
         for (const v of [...body.views].sort((a, b) => a.position - b.position)) {
@@ -167,6 +179,16 @@ export function registerViewRoutes(app: FastifyInstance, store: Store): void {
           const tiles = (d.tiles ?? []).flatMap((t) => (idMap.has(t.viewId) ? [{ id: '', viewId: idMap.get(t.viewId)!, size: t.size, height: t.height }] : []));
           r.dashboards.update(created.id, { tiles }, (id) => [...idMap.values()].includes(id));
           result.dashboardsCreated++;
+        }
+        const folderMap = new Map<string, string>();
+        for (const f of Array.isArray(body.folders) ? [...body.folders].sort((a, b) => a.position - b.position) : []) {
+          folderMap.set(f.id, folders.create(f.name).id);
+          result.foldersCreated++;
+        }
+        for (const link of Array.isArray(body.databaseFolders) ? body.databaseFolders : []) {
+          const target = folderMap.get(link?.folderId);
+          const db = typeof link?.databaseId === 'string' ? store.getDatabase(link.databaseId) : null;
+          if (target && db && db.folderId === null) store.setDatabaseFolder(db.id, target);
         }
       })();
       return result;

@@ -122,10 +122,40 @@ export interface DatabaseSummary {
   /** ISO time of the last full load from Notion, or null if never loaded. */
   lastSyncedAt: string | null;
   rowCount: number;
+  /** The sidebar folder holding this database (#79), or null at the top level. */
+  folderId: string | null;
 }
 
 export interface DatabaseDetail extends DatabaseSummary {
   schema: Schema;
+}
+
+/** `PATCH /api/databases/:id`: move a database into a sidebar folder, or out of one with null (#79). */
+export interface UpdateDatabaseRequest {
+  folderId: string | null;
+}
+
+/**
+ * A sidebar folder grouping connected databases (#79). Kept by LensIQ only,
+ * never in Notion. One level: folders hold databases, not other folders.
+ */
+export interface Folder {
+  id: string;
+  name: string;
+  /** Order among the folders in the sidebar. */
+  position: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateFolderRequest {
+  name: string;
+}
+
+export interface UpdateFolderRequest {
+  name?: string;
+  /** Move to this index among the folders. */
+  position?: number;
 }
 
 export interface RowsResponse {
@@ -490,6 +520,10 @@ export interface ExportFile {
   exportedAt: string;
   views: View[];
   dashboards: Dashboard[];
+  /** Sidebar folders (#79). Missing in exports from before folders. */
+  folders?: Folder[];
+  /** Which folder each database was in, by Notion data source ID (#79). */
+  databaseFolders?: { databaseId: string; folderId: string }[];
 }
 
 /** `POST /api/import` result. */
@@ -498,6 +532,8 @@ export interface ImportResult {
   dashboardsCreated: number;
   /** Views skipped because their database isn't connected here. */
   viewsSkipped: number;
+  /** Sidebar folders added (#79). */
+  foldersCreated: number;
 }
 
 export interface UpdateDashboardRequest {

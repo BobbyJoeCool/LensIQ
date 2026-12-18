@@ -93,6 +93,18 @@ describe('lensiq-api script against a local server', () => {
     expect(del).toMatchObject({ code: 0, out: '' });
   });
 
+  it('creates a folder, moves a database into it and out again, and deletes the folder (#79)', async () => {
+    const folder = (await cliRun(['create-folder', 'Work'])).json() as { id: string; name: string };
+    expect(folder.name).toBe('Work');
+    const renamed = await cliRun(['update-folder', folder.id, '{"name":"Jobs"}']);
+    expect(renamed.json()).toMatchObject({ name: 'Jobs' });
+    expect((await cliRun(['move-database', dbId, folder.id])).json()).toMatchObject({ id: dbId, folderId: folder.id });
+    expect((await cliRun(['move-database', dbId, 'none'])).json()).toMatchObject({ folderId: null });
+    expect((await cliRun(['folders'])).json()).toMatchObject([{ id: folder.id }]);
+    expect(await cliRun(['delete-folder', folder.id])).toMatchObject({ code: 0, out: '' });
+    expect((await cliRun(['move-database', dbId])).code).toBe(1); // needs a folder or none
+  });
+
   it('exits 1 with the API error and message on a non-2xx answer', async () => {
     const res = await cliRun(['view', 'nope']);
     expect(res.code).toBe(1);

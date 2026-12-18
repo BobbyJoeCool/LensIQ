@@ -10,6 +10,7 @@ import type {
   CreateRowRequest,
   Dashboard,
   ExportFile,
+  Folder,
   ImportResult,
   Row,
   UpdateCellRequest,
@@ -50,6 +51,7 @@ export class DemoServer {
   private databases: DemoDatabase[];
   private views: View[];
   private dashboards: Dashboard[];
+  private folders: Folder[];
   private seq = 1000;
 
   constructor(now = new Date()) {
@@ -57,6 +59,40 @@ export class DemoServer {
     this.databases = s.databases;
     this.views = s.views;
     this.dashboards = s.dashboards;
+    this.folders = s.folders;
+  }
+
+  /**
+   * Folders in sidebar order.
+   * @returns A sorted copy.
+   */
+  private sortedFolders(): Folder[] {
+    return [...this.folders].sort((x, y) => x.position - y.position);
+  }
+
+  /**
+   * One folder.
+   * @param id Folder ID.
+   * @returns The folder.
+   * @throws HttpError 404 when there is no such folder.
+   */
+  private folder(id: string): Folder {
+    const f = this.folders.find((x) => x.id === id);
+    if (!f) throw new HttpError(404, 'folder_not_found', 'That folder no longer exists.');
+    return f;
+  }
+
+  /**
+   * Checks a folder name the way the API does.
+   * @param name The name sent.
+   * @returns The trimmed name.
+   * @throws HttpError 400 for an empty or too long name.
+   */
+  private folderName(name: unknown): string {
+    const n = typeof name === 'string' ? name.trim() : '';
+    if (!n) throw new HttpError(400, 'bad_name', 'A folder needs a name.');
+    if (n.length > 100) throw new HttpError(400, 'bad_name', 'Folder names can be up to 100 characters.');
+    return n;
   }
 
   private id(prefix: string) {
@@ -108,6 +144,14 @@ export class DemoServer {
       }
       const d = this.db(b!);
       if (!c && method === 'GET') return ok({ ...d.detail, rowCount: d.rows.length });
+      if (!c && method === 'PATCH') {
+        // Move into a sidebar folder, or to the top level with null (#79).
+        const folderId = (body as { folderId?: unknown })?.folderId;
+        if (folderId !== null && typeof folderId !== 'string') throw new HttpError(400, 'bad_request', 'folderId must be a folder ID or null.');
+        if (folderId !== null) this.folder(folderId);
+        d.detail.folderId = folderId;
+        return ok({ ...d.detail, rowCount: d.rows.length });
+      }
       if (c === 'refresh' && method === 'POST') {
         d.detail.lastSyncedAt = new Date().toISOString();
         return ok(this.rowsResponse(d));
@@ -243,14 +287,50 @@ export class DemoServer {
       }
     }
 
+    if (a === 'folders') {
+      if (!b && method === 'GET') return ok(this.sortedFolders());
+      if (!b && method === 'POST') {
+        const now = new Date().toISOString();
+        const f: Folder = { id: this.id('folder'), name: this.folderName((body as { name?: unknown })?.name), position: this.folders.length, createdAt: now, updatedAt: now };
+        this.folders.push(f);
+        return ok(f, 201);
+      }
+      const f = this.folder(b!);
+      if (method === 'PATCH') {
+        const req = body as { name?: string; position?: number };
+        if (req.name !== undefined) f.name = this.folderName(req.name);
+        if (req.position !== undefined) {
+          const others = this.sortedFolders().filter((x) => x.id !== f.id);
+          others.splice(Math.max(0, Math.min(req.position, others.length)), 0, f);
+          others.forEach((x, i) => (x.position = i));
+        }
+        f.updatedAt = new Date().toISOString();
+        return ok(f);
+      }
+      if (method === 'DELETE') {
+        this.folders = this.folders.filter((x) => x.id !== f.id);
+        this.sortedFolders().forEach((x, i) => (x.position = i));
+        for (const d of this.databases) if (d.detail.folderId === f.id) d.detail.folderId = null;
+        return ok(null, 204);
+      }
+    }
+
     if (a === 'export' && method === 'GET') {
-      const file: ExportFile = { app: 'lensiq', version: 1, exportedAt: new Date().toISOString(), views: this.views, dashboards: this.dashboards };
+      const file: ExportFile = {
+        app: 'lensiq',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        views: this.views,
+        dashboards: this.dashboards,
+        folders: this.sortedFolders(),
+        databaseFolders: this.databases.flatMap((d) => (d.detail.folderId ? [{ databaseId: d.detail.id, folderId: d.detail.folderId }] : [])),
+      };
       return ok(file as unknown as Json);
     }
     if (a === 'import' && method === 'POST') {
       const file = body as ExportFile;
       if (file?.app !== 'lensiq' || file.version !== 1) throw new HttpError(400, 'bad_import', 'That file isn’t a LensIQ export.');
-      const result: ImportResult = { viewsCreated: 0, dashboardsCreated: 0, viewsSkipped: 0 };
+      const result: ImportResult = { viewsCreated: 0, dashboardsCreated: 0, viewsSkipped: 0, foldersCreated: 0 };
       const map = new Map<string, string>();
       for (const v of file.views) {
         if (!this.databases.some((d) => d.detail.id === v.databaseId)) {
@@ -266,6 +346,20 @@ export class DemoServer {
         const now = new Date().toISOString();
         this.dashboards.push({ id: this.id('dash'), name: dsh.name, position: this.dashboards.length, tiles: dsh.tiles.flatMap((t) => (map.has(t.viewId) ? [{ ...t, id: this.id('tile'), viewId: map.get(t.viewId)! }] : [])), createdAt: now, updatedAt: now });
         result.dashboardsCreated++;
+      }
+      // Folders (#79): new IDs; a database already in a folder stays where it is.
+      const folderMap = new Map<string, string>();
+      for (const f of [...(file.folders ?? [])].sort((x, y) => x.position - y.position)) {
+        const now = new Date().toISOString();
+        const nf: Folder = { id: this.id('folder'), name: f.name, position: this.folders.length, createdAt: now, updatedAt: now };
+        this.folders.push(nf);
+        folderMap.set(f.id, nf.id);
+        result.foldersCreated++;
+      }
+      for (const link of file.databaseFolders ?? []) {
+        const d = this.databases.find((x) => x.detail.id === link.databaseId);
+        const target = folderMap.get(link.folderId);
+        if (d && target && !d.detail.folderId) d.detail.folderId = target;
       }
       return ok(result as unknown as Json);
     }

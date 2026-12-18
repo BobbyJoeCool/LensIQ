@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './api';
 import { AddDatabaseForm } from './components/AddDatabaseForm';
 import { DashboardPage } from './components/DashboardPage';
+import { DatabaseNav } from './components/DatabaseNav';
 import { DatabaseView, markSynced } from './components/DatabaseView';
 import { SettingsPage } from './components/SettingsPage';
 
@@ -135,16 +136,7 @@ export function App() {
         <span className="mx-1 shrink-0 self-center text-slate-300 md:hidden" aria-hidden>
           |
         </span>
-        <p className={navHeading}>Databases</p>
-        {list.map((db) => (
-          <a
-            key={db.id}
-            href={`#/db/${encodeURIComponent(db.id)}`}
-            className={navLink(effective.page === 'db' && effective.id === db.id)}
-          >
-            {db.name}
-          </a>
-        ))}
+        <DatabaseNav databases={list} activeId={effective.page === 'db' ? effective.id : null} />
         <a href="#/add" className={navLink(effective.page === 'add')}>
           + Add database
         </a>

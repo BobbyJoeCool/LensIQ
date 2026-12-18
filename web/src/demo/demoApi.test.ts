@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { Dashboard, Row, RowsResponse, View } from '@lensiq/shared';
+import type { Dashboard, DatabaseSummary, ExportFile, Folder, ImportResult, Row, RowsResponse, View } from '@lensiq/shared';
 import { DemoServer } from './demoApi';
 import type { TimelineConfig } from '@lensiq/shared';
 import { buildTimeline } from '../views/timeline';
-import { BILLS_ID, JOBS_ID, MILESTONES_ID, PHASES_ID } from './sampleData';
+import { BILLS_ID, JOBS_ID, MILESTONES_ID, PHASES_ID, ROADMAP_FOLDER_ID } from './sampleData';
 
 const now = new Date('2026-11-18T12:00:00');
 const call = (s: DemoServer, method: string, path: string, body?: unknown) => s.handle(method, new URL(`https://x.github.io/LensIQ${path}`), body);
@@ -94,5 +94,55 @@ describe('DemoServer', () => {
     expect(model.lanes[0]!.bars.map((b) => b.color)).toEqual(['#2a78d6', '#2a78d6', '#2a78d6']);
     expect(model.lanes.flatMap((l) => l.markers)).toHaveLength(8);
     expect(model.unplaced).toBe(0);
+  });
+});
+
+describe('DemoServer folders (#79)', () => {
+  /**
+   * The demo's database list.
+   * @param s The demo server.
+   * @returns Database summaries.
+   */
+  const dbs = (s: DemoServer) => call(s, 'GET', '/api/databases').body as DatabaseSummary[];
+
+  it('starts with the roadmap databases in a Planning folder', () => {
+    const s = new DemoServer(now);
+    expect(call(s, 'GET', '/api/folders').body).toMatchObject([{ id: ROADMAP_FOLDER_ID, name: 'Planning' }]);
+    expect(dbs(s).filter((d) => d.folderId === ROADMAP_FOLDER_ID).map((d) => d.name)).toEqual(['Roadmap Phases', 'Projects', 'Milestones']);
+  });
+
+  it('creates, renames, reorders and deletes folders, moving databases back to the top level', () => {
+    const s = new DemoServer(now);
+    const money = call(s, 'POST', '/api/folders', { name: ' Money ' });
+    expect(money).toMatchObject({ status: 201, body: { name: 'Money', position: 1 } });
+    const id = (money.body as Folder).id;
+    expect(call(s, 'PATCH', `/api/databases/${BILLS_ID}`, { folderId: id }).body).toMatchObject({ folderId: id });
+    call(s, 'PATCH', `/api/folders/${id}`, { name: 'Bills', position: 0 });
+    expect((call(s, 'GET', '/api/folders').body as Folder[]).map((f) => f.name)).toEqual(['Bills', 'Planning']);
+
+    expect(call(s, 'DELETE', `/api/folders/${id}`).status).toBe(204);
+    expect(dbs(s).find((d) => d.id === BILLS_ID)?.folderId).toBeNull();
+    expect(call(s, 'GET', '/api/folders').body).toMatchObject([{ name: 'Planning', position: 0 }]);
+  });
+
+  it('refuses empty names, unknown folders and bad folder IDs', () => {
+    const s = new DemoServer(now);
+    expect(() => call(s, 'POST', '/api/folders', { name: ' ' })).toThrow(/needs a name/);
+    expect(() => call(s, 'PATCH', `/api/databases/${JOBS_ID}`, { folderId: 'nope' })).toThrow(/no longer exists/);
+    expect(() => call(s, 'PATCH', `/api/databases/${JOBS_ID}`, { folderId: 3 })).toThrow(/folderId/);
+    expect(() => call(s, 'DELETE', '/api/folders/nope')).toThrow(/no longer exists/);
+  });
+
+  it('exports folders and imports them with new IDs, leaving filed databases alone', () => {
+    const s = new DemoServer(now);
+    const file = call(s, 'GET', '/api/export').body as ExportFile;
+    expect(file.folders).toHaveLength(1);
+    expect(file.databaseFolders).toHaveLength(3);
+    const result = call(s, 'POST', '/api/import', { ...file, views: [], dashboards: [], databaseFolders: [...file.databaseFolders!, { databaseId: JOBS_ID, folderId: ROADMAP_FOLDER_ID }] }).body as ImportResult;
+    expect(result.foldersCreated).toBe(1);
+    const folders = call(s, 'GET', '/api/folders').body as Folder[];
+    expect(folders).toHaveLength(2);
+    expect(dbs(s).find((d) => d.id === PHASES_ID)?.folderId).toBe(ROADMAP_FOLDER_ID); // already filed: unchanged
+    expect(dbs(s).find((d) => d.id === JOBS_ID)?.folderId).toBe(folders[1]!.id);
   });
 });
