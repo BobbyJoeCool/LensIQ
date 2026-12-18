@@ -2,6 +2,18 @@
 
 All notable changes to LensIQ are listed here. Versions follow [Semantic Versioning](https://semver.org/). Work before v1.0.0 is tracked in the [GitHub issues](https://github.com/BobbyJoeCool/LensIQ/issues?q=is%3Aissue+Phase).
 
+## [1.5.0] - 2026-12-18
+
+### Added
+
+- **Sidebar folders.** Databases can be grouped into folders in the sidebar. A folder's **⋯** menu renames or deletes it, and each database's **⋯** menu moves it into a folder or back to the top level. Databases can also be dragged between folders. Folders open and close, and LensIQ remembers which ones are closed. Deleting a folder moves its databases to the top level. Folders are part of the export, and the scripted API client gets folder commands. ([#79](https://github.com/BobbyJoeCool/LensIQ/issues/79))
+- **Chart break-outs.** A **Break-outs** menu on bar and donut charts splits one or more categories into parts, each its own bar or slice on the same chart. Each part has a name and conditions built like filters; a row goes into the first part whose conditions match, and a part with no conditions catches the rest. For example, Submitted can become "Submitted · This week", "Last week" and "2+ weeks" next to Rejected, Interviewing and Offer. Parts keep their category's color, totals still count each row once, and rows that match no part show as "other". ([#81](https://github.com/BobbyJoeCool/LensIQ/issues/81))
+- **Timeline zoom.** Timelines zoom from 1× (fit to width) to 16×, with − and + buttons above the chart or a **Zoom** setting. The level is saved with the view, zooming keeps the middle of the view in place, and a zoomed timeline scrolls sideways with an always-visible scroll bar. ([#82](https://github.com/BobbyJoeCool/LensIQ/issues/82))
+
+### Fixed
+
+- Timeline axes over small decimal ranges could get half the ticks they should in some browsers, because a power of ten such as 0.0001 was computed slightly too small. This also fixed the GitHub Pages demo, which hadn't updated since 1.3.0. ([#84](https://github.com/BobbyJoeCool/LensIQ/issues/84))
+
 ## [1.4.0] - 2026-12-12
 
 ### Added

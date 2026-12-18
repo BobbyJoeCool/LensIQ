@@ -41,7 +41,7 @@ Notion's free plan allows one chart. LensIQ keeps Notion as the data store and a
 - **Backups.** Export and import every view, dashboard and sidebar folder as JSON.
 - **Scripted access.** Scripts and AI agents can manage databases, views and dashboards through the API with a Cloudflare Access service token, using the included `scripts/lensiq-api.mjs`.
 
-> **Status: v1.4.0, released 2026-12-12.** Everything above is built, tested and running. See the [changelog](CHANGELOG.md) and the [issues](https://github.com/BobbyJoeCool/LensIQ/issues).
+> **Status: v1.5.0, released 2026-12-18.** Everything above is built, tested and running. See the [changelog](CHANGELOG.md) and the [issues](https://github.com/BobbyJoeCool/LensIQ/issues).
 
 ## How it works
 
