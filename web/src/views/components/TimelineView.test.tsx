@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { CellValue, Column, Row, RowsResponse, TimelineConfig, View } from '@lensiq/shared';
@@ -83,7 +83,7 @@ const overlay = {
   filterMode: 'and' as const,
 };
 
-function renderTimeline(c: TimelineConfig = config, onOpenRow = vi.fn(), gameData: RowsResponse = games) {
+function renderTimeline(c: TimelineConfig = config, onOpenRow = vi.fn(), gameData: RowsResponse = games, onZoom?: (z: TimelineConfig['zoom']) => void) {
   vi.spyOn(api, 'relationOptions').mockResolvedValue({
     available: true,
     options: [
@@ -98,7 +98,7 @@ function renderTimeline(c: TimelineConfig = config, onOpenRow = vi.fn(), gameDat
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <TimelineView databaseId="eras" columns={columns} rows={rows} config={c} onOpenRow={onOpenRow} />
+      <TimelineView databaseId="eras" columns={columns} rows={rows} config={c} onOpenRow={onOpenRow} onZoom={onZoom} />
     </QueryClientProvider>,
   );
   return onOpenRow;
@@ -351,5 +351,35 @@ describe('timeline view settings helpers', () => {
     const cleaned = cleanConfig(view, columns, new Map([['games', gameColumns]])) as TimelineConfig;
     expect(cleaned).toMatchObject({ color: null, label: ['title'] });
     expect(cleaned.overlays[0]!.label).toEqual(['title']);
+  });
+});
+
+describe('TimelineView zoom (#82)', () => {
+  it('shows the zoom level, and + / − save the next level', async () => {
+    const onZoom = vi.fn();
+    renderTimeline({ ...config, zoom: 2 }, vi.fn(), games, onZoom);
+    await lanesLoaded();
+    expect(screen.getByTestId('timeline-zoom')).toHaveTextContent('2×');
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    expect(onZoom).toHaveBeenLastCalledWith(4);
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }));
+    expect(onZoom).toHaveBeenLastCalledWith(1);
+  });
+
+  it('disables − at fit and + at the closest zoom', async () => {
+    renderTimeline({ ...config }, vi.fn(), games, vi.fn());
+    await lanesLoaded();
+    expect(screen.getByTestId('timeline-zoom')).toHaveTextContent('Fit');
+    expect(screen.getByRole('button', { name: 'Zoom out' })).toBeDisabled();
+    cleanup();
+    renderTimeline({ ...config, zoom: 16 }, vi.fn(), games, vi.fn());
+    await lanesLoaded();
+    expect(screen.getByRole('button', { name: 'Zoom in' })).toBeDisabled();
+  });
+
+  it('has no zoom buttons without a way to save (dashboard tiles)', async () => {
+    renderTimeline();
+    await lanesLoaded();
+    expect(screen.queryByRole('group', { name: 'Zoom' })).not.toBeInTheDocument();
   });
 });

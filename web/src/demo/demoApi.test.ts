@@ -3,6 +3,8 @@ import type { Dashboard, DatabaseSummary, ExportFile, Folder, ImportResult, Row,
 import { DemoServer } from './demoApi';
 import type { TimelineConfig } from '@lensiq/shared';
 import { buildTimeline } from '../views/timeline';
+import { chartData } from '../views/chart';
+import { applyQuery } from '../views/query';
 import { BILLS_ID, JOBS_ID, MILESTONES_ID, PHASES_ID, ROADMAP_FOLDER_ID } from './sampleData';
 
 const now = new Date('2026-11-18T12:00:00');
@@ -94,6 +96,22 @@ describe('DemoServer', () => {
     expect(model.lanes[0]!.bars.map((b) => b.color)).toEqual(['#2a78d6', '#2a78d6', '#2a78d6']);
     expect(model.lanes.flatMap((l) => l.markers)).toHaveLength(8);
     expect(model.unplaced).toBe(0);
+  });
+});
+
+describe('demo break-out chart (#81)', () => {
+  it('splits Applied into This week, Last week and 2+ weeks next to the other statuses', () => {
+    const s = new DemoServer(now);
+    const view = (call(s, 'GET', `/api/views?databaseId=${JOBS_ID}`).body as View[]).find((v) => v.id === 'v-jobs-age')!;
+    const { database, rows } = call(s, 'GET', `/api/databases/${JOBS_ID}/rows`).body as RowsResponse;
+    const config = view.config as import('@lensiq/shared').ChartConfig;
+    const visible = applyQuery(rows, database.schema.columns, config, '2026-11-18').rows;
+    const r = chartData(visible, database.schema.columns, config, '2026-11-18');
+    if (r.kind !== 'series') throw new Error('expected series');
+    const labels = r.data.map((p) => p.label);
+    expect(labels.slice(0, 4)).toEqual(['Wishlist', 'Applied · This week', 'Applied · Last week', 'Applied · 2+ weeks']);
+    expect(labels).toContain('Interviewing');
+    expect(labels.at(-1)).toBe('Total');
   });
 });
 

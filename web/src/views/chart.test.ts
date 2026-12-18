@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ChartConfig } from '@lensiq/shared';
-import { TOTAL_COLOR, TOTAL_KEY, assignColors, bucketOf, chartData, effectiveLabels, formatPercent, labelBase, labelModes, seriesColor, valueLabel } from './chart';
+import type { ChartBreakoutPart, ChartConfig } from '@lensiq/shared';
+import { REST_PART, TOTAL_COLOR, TOTAL_KEY, assignColors, breakoutPartOf, bucketOf, chartData, effectiveLabels, formatPercent, labelBase, labelModes, seriesColor, valueLabel } from './chart';
 import { columns, rows } from './fixtures';
 
 const base: ChartConfig = {
@@ -211,5 +211,119 @@ describe('chart totals (#52)', () => {
   it('percent labels ignore the Total bar, which shows just its value', () => {
     expect(labelBase(series({ showTotal: true }))).toBe(4);
     expect(valueLabel(4, 'both', 4, String, true)).toBe('4');
+  });
+});
+
+describe('break-outs (#81)', () => {
+  const TODAY = '2026-11-18';
+  /**
+   * A break-out part for tests.
+   * @param id Part ID, also its name.
+   * @param filters Its conditions.
+   * @returns The part.
+   */
+  const part = (id: string, filters: ChartBreakoutPart['filters'] = []): ChartBreakoutPart => ({ id, name: id, filters, filterMode: 'and' });
+  const thisWeek = part('This week', [{ id: 'f', columnId: 'appl', op: 'past_days', value: 7 }]);
+  /**
+   * Chart data with break-outs, as of TODAY.
+   * @param c Settings to change.
+   * @returns The series result.
+   */
+  const broken = (c: Partial<ChartConfig>) => {
+    const r = chartData(rows, columns, { ...base, ...c }, TODAY);
+    if (r.kind !== 'series') throw new Error('expected series');
+    return r;
+  };
+
+  it('splits a category into its parts, in place, next to the other categories', () => {
+    const r = broken({ showTotal: true, breakouts: [{ id: 'b', categories: ['s1'], parts: [thisWeek, part('Older')] }] });
+    expect(r.data.map((p) => [p.label, p.value])).toEqual([
+      ['Applied · This week', 1], // Fabrikam, applied 3 days ago
+      ['Applied · Older', 1], // Contoso
+      ['Interviewing', 1],
+      ['Offer', 1],
+      ['Total', 4], // rows still counted once
+    ]);
+    expect(r.total).toBe(4);
+  });
+
+  it('puts rows that match no part under "· other", shown only when it has rows', () => {
+    const r = broken({ breakouts: [{ id: 'b', categories: ['s1'], parts: [thisWeek] }] });
+    expect(r.data.map((p) => [p.label, p.value])).toEqual([
+      ['Applied · This week', 1],
+      ['Applied · other', 1],
+      ['Interviewing', 1],
+      ['Offer', 1],
+    ]);
+    const none = broken({ breakouts: [{ id: 'b', categories: ['s2'], parts: [part('Remote', [{ id: 'r', columnId: 'rem', op: 'checked' }])] }] });
+    expect(none.data.map((p) => p.label)).toEqual(['Applied', 'Interviewing · Remote', 'Offer']);
+  });
+
+  it('keeps "· other" when it has rows whose values add up to 0 (Codex review on #83)', () => {
+    const zeroSalaries = rows.map((r) => (r.id === 'b' ? { ...r, cells: { ...r.cells, sal: { kind: 'number' as const, value: 0 } } } : r));
+    const r = chartData(zeroSalaries, columns, { ...base, aggregation: 'sum', y: 'sal', breakouts: [{ id: 'b', categories: ['s1'], parts: [thisWeek] }] }, TODAY);
+    if (r.kind !== 'series') throw new Error('expected series');
+    expect(r.data.map((p) => [p.label, p.value])).toContainEqual(['Applied · other', 0]); // Contoso, salary 0
+  });
+
+  it('keeps a part with no rows (unless Hide empty is on), and the first matching part wins', () => {
+    const parts = [part('Any'), thisWeek];
+    expect(broken({ breakouts: [{ id: 'b', categories: ['s1'], parts }] }).data.map((p) => [p.label, p.value]).slice(0, 2)).toEqual([
+      ['Applied · Any', 2],
+      ['Applied · This week', 0],
+    ]);
+    expect(broken({ hideEmpty: true, breakouts: [{ id: 'b', categories: ['s1'], parts }] }).data.map((p) => p.label)).not.toContain('Applied · This week');
+  });
+
+  it('applies one break-out to several categories, which keep their own colors', () => {
+    const r = broken({ breakouts: [{ id: 'b', categories: ['s1', 's3'], parts: [part('Remote', [{ id: 'r', columnId: 'rem', op: 'checked' }]), part('On site')] }] });
+    expect(r.data.map((p) => [p.label, p.value])).toEqual([
+      ['Applied · Remote', 1],
+      ['Applied · On site', 1],
+      ['Interviewing', 1],
+      ['Offer · Remote', 0],
+      ['Offer · On site', 1],
+    ]);
+    expect(r.categoryColors.get(r.data[0]!.key)).toBe(seriesColor(1)); // Applied's blue
+    expect(r.categoryColors.get(r.data[1]!.key)).toBe(seriesColor(1));
+    expect(r.categoryColors.get(r.data[4]!.key)).toBe(seriesColor(6)); // Offer's green
+  });
+
+  it('breaks out a free-text category', () => {
+    const r = broken({ x: 'city', breakouts: [{ id: 'b', categories: ['Austin'], parts: [part('Remote', [{ id: 'r', columnId: 'rem', op: 'checked' }])] }] });
+    expect(r.data.map((p) => [p.label, p.value])).toEqual([
+      ['Austin · Remote', 0],
+      ['Austin · other', 1],
+      ['Chicago', 1],
+      ['chicago', 1],
+      ['No City', 1],
+    ]);
+  });
+
+  it('works with Split by, and is ignored on date axes, line charts and empty break-outs', () => {
+    const split = broken({ splitBy: 'rem', breakouts: [{ id: 'b', categories: ['s1'], parts: [thisWeek, part('Older')] }] });
+    expect(split.data[0]).toMatchObject({ label: 'Applied · This week', true: 1, false: 0 });
+    expect(broken({ x: 'appl', breakouts: [{ id: 'b', categories: ['2026-10'], parts: [part('A')] }] }).data.map((p) => p.label)).toEqual(['Oct 2026', 'Nov 2026']);
+    expect(broken({ chartType: 'line', breakouts: [{ id: 'b', categories: ['s1'], parts: [part('A')] }] }).data.map((p) => p.label)).toEqual(['Applied', 'Interviewing', 'Offer']);
+    expect(broken({ breakouts: [{ id: 'b', categories: ['s1'], parts: [] }] }).data.map((p) => p.label)).toEqual(['Applied', 'Interviewing', 'Offer']);
+  });
+});
+
+describe('breakoutPartOf (#81)', () => {
+  const ids = new Set(columns.map((c) => c.id));
+  const row = rows[2]!; // Fabrikam: applied 2026-11-15, remote, salary 120000
+
+  it('returns the first part whose conditions all (or any) match', () => {
+    const parts: ChartBreakoutPart[] = [
+      { id: 'p1', name: 'Big and on site', filterMode: 'and', filters: [{ id: 'a', columnId: 'sal', op: 'gt', value: 100000 }, { id: 'b', columnId: 'rem', op: 'unchecked' }] },
+      { id: 'p2', name: 'Big or on site', filterMode: 'or', filters: [{ id: 'a', columnId: 'sal', op: 'gt', value: 100000 }, { id: 'b', columnId: 'rem', op: 'unchecked' }] },
+    ];
+    expect(breakoutPartOf(row, parts, ids)).toBe('p2');
+    expect(breakoutPartOf(row, parts.slice(0, 1), ids)).toBe(REST_PART);
+  });
+
+  it('skips incomplete conditions and conditions on deleted columns', () => {
+    const parts: ChartBreakoutPart[] = [{ id: 'p', name: 'P', filterMode: 'and', filters: [{ id: 'a', columnId: 'gone', op: 'checked' }, { id: 'b', columnId: 'sal', op: 'gt' }] }];
+    expect(breakoutPartOf(row, parts, ids)).toBe('p');
   });
 });

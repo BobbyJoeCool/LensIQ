@@ -238,12 +238,19 @@ describe('timeline views (#69)', () => {
       ['unknown marker overlap', { ...base, markerOverlap: 'scatter' }],
       ['range with text', { ...base, range: { from: 'then', to: null } }],
       ['start not a column ID', { ...base, start: 5 }],
+      ['unknown zoom (#82)', { ...base, zoom: 3 }],
     ];
     for (const [why, config] of bad) {
       const res = await app.inject({ method: 'PATCH', url: `/api/views/${view.id}`, payload: { config } });
       expect(res.statusCode, why).toBe(400);
       expect(res.json().error, why).toBe('bad_view');
     }
+  });
+
+  it('saves a zoom level (#82)', async () => {
+    const view = (await createView({ databaseId: DS, name: 'Timeline', type: 'timeline' })).json<View>();
+    const res = await app.inject({ method: 'PATCH', url: `/api/views/${view.id}`, payload: { config: { ...view.config, zoom: 8 } } });
+    expect(res.json<View>().config).toMatchObject({ zoom: 8 });
   });
 
   it('exports and imports a timeline with its overlays unchanged', async () => {
@@ -258,6 +265,36 @@ describe('timeline views (#69)', () => {
     // The overlay's database isn't connected on app2: it's kept as-is and the web app flags it.
     expect(imported[0]).toMatchObject({ type: 'timeline', config: { overlays: [overlay] } });
     await app2.close();
+  });
+});
+
+describe('chart break-outs (#81)', () => {
+  const part = (name: string, filters: object[] = []) => ({ id: name, name, filters, filterMode: 'and' });
+
+  it('saves break-outs with their parts and conditions', async () => {
+    const chart = (await createView({ databaseId: DS, name: 'Pipeline', type: 'chart' })).json<View>();
+    const breakouts = [{ id: 'b1', categories: ['submitted'], parts: [part('This week', [{ id: 'f1', columnId: 'applied', op: 'past_days', value: 7 }]), part('Older')] }];
+    const res = await app.inject({ method: 'PATCH', url: `/api/views/${chart.id}`, payload: { config: { ...chart.config, breakouts } } });
+    expect(res.statusCode).toBe(200);
+    expect((res.json<View>().config as ChartConfig).breakouts).toEqual(breakouts);
+  });
+
+  it('rejects malformed break-outs', async () => {
+    const chart = (await createView({ databaseId: DS, name: 'Pipeline', type: 'chart' })).json<View>();
+    const ok = { id: 'b', categories: ['x'], parts: [part('A')] };
+    const bad: [string, unknown][] = [
+      ['not a list', { id: 'b' }],
+      ['categories not a list', [{ ...ok, categories: 'x' }]],
+      ['part without a name', [{ ...ok, parts: [{ id: 'p', filters: [], filterMode: 'and' }] }]],
+      ['part filters missing', [{ ...ok, parts: [{ id: 'p', name: 'A', filterMode: 'and' }] }]],
+      ['bad filter mode', [{ ...ok, parts: [{ ...part('A'), filterMode: 'xor' }] }]],
+      ['too many parts', [{ ...ok, parts: Array.from({ length: 9 }, (_, i) => part(`P${i}`)) }]],
+      ['too many break-outs', Array.from({ length: 11 }, (_, i) => ({ ...ok, id: `b${i}` }))],
+    ];
+    for (const [why, breakouts] of bad) {
+      const res = await app.inject({ method: 'PATCH', url: `/api/views/${chart.id}`, payload: { config: { ...chart.config, breakouts } } });
+      expect(res.statusCode, why).toBe(400);
+    }
   });
 });
 

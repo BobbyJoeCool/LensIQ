@@ -366,6 +366,37 @@ export interface ChartConfig extends ViewConfigBase {
    * of a donut, and in the header of line and area charts. Count and sum only.
    */
   showTotal?: boolean;
+  /**
+   * Break-outs (#81): split some x categories into separate bars by
+   * conditions, e.g. Submitted into "this week", "last week" and "older".
+   * Bar and donut charts with a non-date x-axis. Missing means none.
+   */
+  breakouts?: ChartBreakout[];
+}
+
+/**
+ * One part of a break-out (#81): a named bar holding the category's rows that
+ * match its conditions. Parts are tried in order and a row goes into the
+ * first one it matches, so parts never overlap; a part with no conditions
+ * takes every row that's left.
+ */
+export interface ChartBreakoutPart {
+  id: string;
+  name: string;
+  filters: Filter[];
+  filterMode: 'and' | 'or';
+}
+
+/**
+ * Splits x categories of a chart into parts (#81). `categories` are x
+ * category keys: option IDs for select, status and multi-select columns,
+ * `true` / `false` for a checkbox, or the text for other columns. Rows of a
+ * category that match no part show as "<category> · other".
+ */
+export interface ChartBreakout {
+  id: string;
+  categories: string[];
+  parts: ChartBreakoutPart[];
 }
 
 export interface CalendarConfig extends ViewConfigBase {
@@ -442,7 +473,15 @@ export interface TimelineConfig extends ViewConfigBase {
   markerOverlap: TimelineMarkerOverlap;
   /** Axis range; a null end fits the data. */
   range: { from: number | null; to: number | null };
+  /**
+   * Zoom (#82): how many times wider than the fitted width the chart is drawn;
+   * past 1 it scrolls sideways. Missing means 1 (fit).
+   */
+  zoom?: TimelineZoom;
 }
+
+/** Timeline zoom levels (#82): fit, then 2× to 16× the fitted width. */
+export type TimelineZoom = 1 | 2 | 4 | 8 | 16;
 
 export type ViewConfig = TableConfig | BoardConfig | ChartConfig | CalendarConfig | TimelineConfig;
 

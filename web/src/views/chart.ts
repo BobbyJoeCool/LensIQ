@@ -2,8 +2,8 @@
  * Turns rows plus chart settings into plot-ready data. Pure, so every chart
  * rule is unit-tested here; the chart components only draw the result.
  */
-import type { ChartConfig, Column, NotionColor, Row, SelectOption } from '@lensiq/shared';
-import { addDays, cellDay, cellNumber, cellText, columnKind, dayOf, isEmptyCell } from './query';
+import type { ChartBreakout, ChartBreakoutPart, ChartConfig, Column, NotionColor, Row, SelectOption } from '@lensiq/shared';
+import { addDays, cellDay, cellNumber, cellText, columnKind, dayOf, isComplete, isEmptyCell, matches } from './query';
 
 /**
  * Categorical palette: eight fixed slots, validated for color-vision
@@ -214,8 +214,73 @@ function optionCategories(options: SelectOption[] | undefined): Category[] {
   return (options ?? []).map((o) => ({ key: o.id, label: o.name }));
 }
 
+/** Joins a category key and a break-out part ID (#81); a control character, so it can't clash with option IDs or text. */
+const PART_SEP = '\u001f';
+/** Part ID for a broken-out category's rows that match no part. */
+export const REST_PART = '__rest';
+
+/**
+ * The category key a chart point belongs to: itself, or the category a
+ * break-out part (#81) came from.
+ * @param key A data point key.
+ * @returns The x category key.
+ */
+export const parentCategory = (key: string) => key.split(PART_SEP)[0]!;
+
+/**
+ * Whether break-outs (#81) apply to this chart: bar or donut, with a non-date x-axis.
+ * @param config The chart settings.
+ * @param xIsTime Whether the x-axis is a date axis.
+ * @returns True when they apply.
+ */
+export const breakoutsApply = (config: ChartConfig, xIsTime: boolean) => !xIsTime && (config.chartType === 'bar' || config.chartType === 'pie');
+
+/**
+ * The part of a break-out a row goes into (#81): the first whose conditions it
+ * meets. Incomplete conditions and conditions on deleted columns are skipped,
+ * so a part left with none takes every row that's left.
+ * @param row The row.
+ * @param parts The break-out's parts, in order.
+ * @param columnIds IDs of the columns that exist.
+ * @param today Today as `YYYY-MM-DD`, for "within the past N days".
+ * @returns The part's ID, or `REST_PART` when none matches.
+ */
+export function breakoutPartOf(row: Row, parts: ChartBreakoutPart[], columnIds: Set<string>, today?: string): string {
+  for (const part of parts) {
+    const active = part.filters.filter((f) => columnIds.has(f.columnId) && isComplete(f));
+    const ok = active.length === 0 || (part.filterMode === 'or' ? active.some((f) => matches(row, f, today)) : active.every((f) => matches(row, f, today)));
+    if (ok) return part.id;
+  }
+  return REST_PART;
+}
+
+/** Most free-text values offered as break-out categories (#81). */
+const MAX_BREAKOUT_CHOICES = 50;
+
+/**
+ * The x categories a break-out (#81) can split, in chart order: a select's
+ * options, a checkbox's two values, or the distinct texts in the rows.
+ * @param column The x-axis column.
+ * @param rows The database's rows (for text values).
+ * @returns Category keys and labels; empty for date or unusable columns.
+ */
+export function breakoutChoices(column: Column, rows: Row[]): Category[] {
+  const kind = columnKind(column, rows);
+  if (kind === 'date') return [];
+  if (kind === 'select' || kind === 'multi') return optionCategories(column.options);
+  if (kind === 'checkbox') {
+    return [
+      { key: 'true', label: column.name },
+      { key: 'false', label: `Not ${column.name.toLowerCase()}` },
+    ];
+  }
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  const texts = new Set(rows.flatMap((r) => (isEmptyCell(r.cells[column.id]) ? [] : [cellText(r.cells[column.id])])));
+  return [...texts].sort(collator.compare).slice(0, MAX_BREAKOUT_CHOICES).map((k) => ({ key: k, label: k }));
+}
+
 /** Builds chart data for the given rows (already filtered by the view). */
-export function chartData(rows: Row[], columns: Column[], config: ChartConfig): ChartResult {
+export function chartData(rows: Row[], columns: Column[], config: ChartConfig, today?: string): ChartResult {
   const byId = new Map(columns.map((c) => [c.id, c]));
   const counting = config.aggregation === 'count';
   const yCol = config.y ? byId.get(config.y) : undefined;
@@ -238,6 +303,19 @@ export function chartData(rows: Row[], columns: Column[], config: ChartConfig): 
   const splitCol = config.chartType !== 'pie' && config.splitBy ? byId.get(config.splitBy) : undefined;
   const splitKind = splitCol ? columnKind(splitCol, rows) : null;
 
+  // Break-outs (#81): category key -> the first break-out that lists it.
+  const breakoutOf = new Map<string, ChartBreakout>();
+  if (breakoutsApply(config, xIsTime)) {
+    for (const b of config.breakouts ?? []) for (const k of b.categories) if (b.parts.length && !breakoutOf.has(k)) breakoutOf.set(k, b);
+  }
+  const columnIds = new Set(columns.map((c) => c.id));
+  /** A row's x keys, with broken-out categories replaced by `<category><sep><part>`. */
+  const xKeysOf = (r: Row) =>
+    keysFor(r, xCol, xKind, config.dateGrouping).map((k) => {
+      const b = breakoutOf.get(k);
+      return b ? `${k}${PART_SEP}${breakoutPartOf(r, b.parts, columnIds, today)}` : k;
+    });
+
   // Aggregate into buckets[xKey][seriesKey].
   const buckets = new Map<string, Map<string, Acc>>();
   const seriesSeen = new Map<string, number>(); // series key -> rows, for "Other" folding
@@ -245,7 +323,7 @@ export function chartData(rows: Row[], columns: Column[], config: ChartConfig): 
   const overall = new Acc();
   const seriesTotals = new Map<string, Acc>();
   for (const r of rows) {
-    const xs = keysFor(r, xCol, xKind, config.dateGrouping);
+    const xs = xKeysOf(r);
     const ss = splitCol ? keysFor(r, splitCol, splitKind!, config.dateGrouping) : ['value'];
     const y = yValue(r);
     if (xs.some((x) => !(xIsTime && x === NONE_KEY))) {
@@ -282,7 +360,7 @@ export function chartData(rows: Row[], columns: Column[], config: ChartConfig): 
   } else if (xKind === 'select' || xKind === 'multi') {
     categories = optionCategories(xCol.options);
     // Options seen in rows but missing from the cached schema still show.
-    for (const k of buckets.keys()) {
+    for (const k of new Set([...buckets.keys()].map(parentCategory))) {
       if (k !== NONE_KEY && !categories.some((c) => c.key === k)) {
         const opt = rows.flatMap((r) => {
           const v = r.cells[xCol.id];
@@ -298,10 +376,22 @@ export function chartData(rows: Row[], columns: Column[], config: ChartConfig): 
       { key: 'false', label: `Not ${xCol.name.toLowerCase()}` },
     ];
   } else {
-    const keys = [...buckets.keys()].filter((k) => k !== NONE_KEY);
+    const keys = [...new Set([...buckets.keys()].map(parentCategory))].filter((k) => k !== NONE_KEY);
     const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
     categories = keys.sort(collator.compare).map((k) => ({ key: k, label: k }));
     if (buckets.has(NONE_KEY)) categories.push({ key: NONE_KEY, label: `No ${xCol.name}` });
+  }
+
+  // Broken-out categories (#81) become one category per part, then the rest.
+  if (breakoutOf.size) {
+    categories = categories.flatMap((c) => {
+      const b = breakoutOf.get(c.key);
+      if (!b) return [c];
+      return [
+        ...b.parts.map((p) => ({ key: `${c.key}${PART_SEP}${p.id}`, label: `${c.label} · ${p.name.trim() || 'Part'}` })),
+        { key: `${c.key}${PART_SEP}${REST_PART}`, label: `${c.label} · other` },
+      ];
+    });
   }
 
   // Series list (split values, capped at MAX_SERIES with the rest folded into Other).
@@ -368,8 +458,9 @@ export function chartData(rows: Row[], columns: Column[], config: ChartConfig): 
       }
     }
     if (config.hideEmpty || config.chartType === 'pie') data = data.filter((p) => total(p) !== 0);
-    // The "No value" bucket only shows when it has rows.
-    data = data.filter((p) => p.key !== NONE_KEY || total(p) !== 0);
+    // The "No value" bucket only shows when it has rows; a break-out's "other" (#81) when any row landed in it, even if its values add up to 0.
+    const hasRows = (key: string) => [...(buckets.get(key)?.values() ?? [])].some((acc) => acc.rows > 0);
+    data = data.filter((p) => (p.key.endsWith(`${PART_SEP}${REST_PART}`) ? hasRows(p.key) : p.key !== NONE_KEY || total(p) !== 0));
     if (config.sortBy === 'value') data = [...data].sort((a, b) => total(b) - total(a));
   } else if (config.cumulative && (config.chartType === 'line' || config.chartType === 'area')) {
     const running = new Map<string, number>();
@@ -388,7 +479,10 @@ export function chartData(rows: Row[], columns: Column[], config: ChartConfig): 
 
   // Category colors: option colors for select-like x (pie slices, single-series bars).
   const optionColor = new Map((xCol.options ?? []).map((o) => [o.id, o.color]));
-  const categoryColors = assignColors(data.map((p) => ({ key: p.key, notionColor: optionColor.get(p.key) })));
+  // Break-out parts (#81) share their category's color.
+  const parents = [...new Set(data.map((p) => parentCategory(p.key)))];
+  const parentColors = assignColors(parents.map((k) => ({ key: k, notionColor: optionColor.get(k) })));
+  const categoryColors = new Map(data.map((p) => [p.key, parentColors.get(parentCategory(p.key))!]));
 
   // Total bar (#52): last, split like the other bars, in a neutral color when there's one series.
   const additive = isAdditive(config);

@@ -185,3 +185,30 @@ test('a timeline works as a dashboard tile, and scrolls sideways on a phone with
     expect(overflow).toBeLessThanOrEqual(0);
   }
 });
+
+test('zoom in with + to spread the timeline out and scroll sideways; the zoom is saved and set in settings too (#82)', async ({ page }) => {
+  await addErasTimeline(page);
+  await configure(page);
+  const scroller = page.getByTestId('timeline-scroll');
+  const zoom = page.getByTestId('timeline-zoom');
+  await expect(zoom).toHaveText('Fit');
+  await expect(page.getByRole('button', { name: 'Zoom out' })).toBeDisabled();
+  const fitWidth = await scroller.evaluate((el) => el.scrollWidth);
+
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await page.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(zoom).toHaveText('4×');
+  await expect.poll(() => scroller.evaluate((el) => el.scrollWidth)).toBeGreaterThan(fitWidth * 2);
+  expect(await scroller.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  await scroller.evaluate((el) => (el.scrollLeft = el.scrollWidth));
+  await expect(page.getByRole('list', { name: 'Lanes' })).toBeInViewport(); // lane names stay pinned while scrolling
+
+  await page.waitForTimeout(700);
+  await page.reload();
+  await expect(zoom).toHaveText('4×');
+  await page.getByRole('button', { name: 'Timeline settings' }).click();
+  await expect(page.getByRole('combobox', { name: 'Zoom', exact: true })).toHaveValue('4');
+  await page.getByRole('combobox', { name: 'Zoom', exact: true }).selectOption('1');
+  await page.keyboard.press('Escape');
+  await expect(zoom).toHaveText('Fit');
+});

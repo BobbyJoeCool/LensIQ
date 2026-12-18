@@ -46,3 +46,24 @@ body {
     --chart-total: #a8a29e;
   }
 }
+
+/*
+ * Timeline scroll bars (#82): always drawn, so a zoomed timeline shows it can
+ * scroll sideways even where the system hides scroll bars until you scroll
+ * (macOS). Firefox keeps its own scroll bars.
+ */
+.timeline-scroll::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.timeline-scroll::-webkit-scrollbar-track {
+  background: var(--chart-grid);
+}
+.timeline-scroll::-webkit-scrollbar-thumb {
+  background: var(--series-other);
+  border-radius: 5px;
+  border: 2px solid var(--chart-grid);
+}
+.timeline-scroll::-webkit-scrollbar-corner {
+  background: var(--chart-grid);
+}

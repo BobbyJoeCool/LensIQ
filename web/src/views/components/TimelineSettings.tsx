@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { Column, Row, TimelineConfig, TimelineMarkerStyle, TimelineOverlay, TimelineMarkerOverlap } from '@lensiq/shared';
+import type { Column, Row, TimelineConfig, TimelineMarkerStyle, TimelineOverlay, TimelineMarkerOverlap, TimelineZoom } from '@lensiq/shared';
 import { api } from '../../api';
 import { Field, Popover, SelectField, Toggle, fieldClass, smallButton } from '../../components/ui';
 import { useOtherDatabaseRows } from '../../useDatabaseRows';
 import { columnKind } from '../query';
+import { ZOOM_LEVELS } from '../timeline';
 import { FilterList } from './FilterMenu';
 
 let seq = 0;
@@ -107,6 +108,14 @@ export function TimelineSettings({ columns, rows, config, onChange }: { columns:
           <SelectField label="Lane order" value={config.laneOrder} options={options(numbers, 'By name')} onChange={(laneOrder) => set({ laneOrder })} />
           <SelectField label="Bar color" value={config.color} options={options(colorColumns(columns), 'Palette')} onChange={(color) => set({ color })} />
           <SelectField label="Marker at start" value={config.marker} options={options(textColumns.filter((c) => c.type !== 'title'), 'None')} onChange={(marker) => set({ marker })} />
+          <div className="col-span-2">
+            <SelectField
+              label="Zoom"
+              value={String(config.zoom ?? 1)}
+              options={ZOOM_LEVELS.map((z) => ({ value: String(z), label: z === 1 ? 'Fit to width' : `${z}× wider (scrolls sideways)` }))}
+              onChange={(v) => set({ zoom: (Number(v) || 1) as TimelineZoom })}
+            />
+          </div>
           <NumberField label={yearRange ? 'From year' : 'From'} value={config.range?.from ?? null} onChange={(from) => set((c) => ({ range: { from, to: c.range?.to ?? null } }))} />
           <NumberField label={yearRange ? 'To year (included)' : 'To'} value={config.range?.to ?? null} onChange={(to) => set((c) => ({ range: { from: c.range?.from ?? null, to } }))} />
           <div className="col-span-2">
