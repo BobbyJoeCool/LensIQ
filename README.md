@@ -35,9 +35,10 @@ Notion's free plan allows one chart. LensIQ keeps Notion as the data store and a
 - **Notion-style views.** Table, board, chart, calendar and timeline tabs on each database, each with its own filters (and/or), sorts and settings. Highlight table rows or cells by rule or color them by a status (with a legend, so the column can be hidden), color calendar events by status, and write values, percents and totals right on charts.
 - **Timelines.** Bars over time from any number or date columns, grouped into lanes by a relation or select, colored from a select or a hex-color property, with markers from other databases (games on each team's lane, milestones on each project's).
 - **Dashboards.** Any number of pages mixing views from any databases, with tiles of any width and height, in a grid that stacks to one column on a phone. The app opens on your first dashboard.
+- **Folders.** Group databases in the sidebar into folders that open and close. Move a database with its ⋯ menu or, on desktop, by dragging it onto a folder.
 - **Relations and files.** Linked pages show by title and edit with a searchable picker; file links always open a fresh download URL.
 - **Installable.** Add it to the iPhone home screen as an app.
-- **Backups.** Export and import every view and dashboard as JSON.
+- **Backups.** Export and import every view, dashboard and sidebar folder as JSON.
 - **Scripted access.** Scripts and AI agents can manage databases, views and dashboards through the API with a Cloudflare Access service token, using the included `scripts/lensiq-api.mjs`.
 
 > **Status: v1.4.0, released 2026-12-12.** Everything above is built, tested and running. See the [changelog](CHANGELOG.md) and the [issues](https://github.com/BobbyJoeCool/LensIQ/issues).
@@ -131,6 +132,7 @@ npm run build:demo   # static demo in web/dist-demo
 | `GET` | `/api/databases` | Connected databases |
 | `POST` | `/api/databases` | Connect a database: `{ "idOrUrl": "<Notion link, database ID or data source ID>" }` |
 | `GET` | `/api/databases/:id` | One database with its schema |
+| `PATCH` | `/api/databases/:id` | Put a database in a sidebar folder, or at the top level: `{ "folderId": "<id>" \| null }` |
 | `GET` | `/api/databases/:id/rows?sync=none\|changes\|full` | Schema and rows. `none` serves the cache, `changes` first fetches rows edited since the last sync, `full` reloads everything. A never-loaded database always gets a full load. |
 | `POST` | `/api/databases/:id/refresh` | Full reload from Notion |
 | `POST` | `/api/databases/:id/rows` | Create a row: `{ "cells": { "<columnId>": <cell value> } }` |
@@ -143,8 +145,10 @@ npm run build:demo   # static demo in web/dist-demo
 | `POST` / `PATCH` / `DELETE` | `/api/views`, `/api/views/:id` | Create a view (`databaseId`, `name`, `type`: `table`, `board`, `chart`, `calendar` or `timeline`, optional `config`); change its name, settings or tab position; delete it (and its dashboard tiles) |
 | `GET` / `POST` | `/api/dashboards` | List or create dashboards |
 | `GET` / `PATCH` / `DELETE` | `/api/dashboards/:id` | One dashboard; rename it, replace its tiles (`{ viewId, size, height }` in order) or move it in the menu (`position`); delete it |
-| `GET` | `/api/export` | Every view and dashboard as one JSON file |
-| `POST` | `/api/import` | Add the views and dashboards from an export (databases matched by Notion ID; others skipped) |
+| `GET` / `POST` | `/api/folders` | List or create sidebar folders (`{ name }`) |
+| `PATCH` / `DELETE` | `/api/folders/:id` | Rename a folder or move it (`position`); delete it (its databases move to the top level) |
+| `GET` | `/api/export` | Every view, dashboard and sidebar folder as one JSON file |
+| `POST` | `/api/import` | Add the views, dashboards and folders from an export (databases matched by Notion ID; others skipped; a database already in a folder stays there) |
 
 ## Scripted access
 
@@ -155,6 +159,7 @@ node scripts/lensiq-api.mjs databases                      # connected databases
 node scripts/lensiq-api.mjs database <id>                  # columns, to build a view
 node scripts/lensiq-api.mjs create-view view.json          # { databaseId, name, type, config }
 node scripts/lensiq-api.mjs create-dashboard '{"name":"League","tiles":[{"viewId":"<id>","size":"full"}]}'
+node scripts/lensiq-api.mjs move-database <id> <folderId>   # or none for the top level
 node scripts/lensiq-api.mjs help                           # every command
 ```
 

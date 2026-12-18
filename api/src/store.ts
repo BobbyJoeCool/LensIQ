@@ -116,6 +116,18 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE views_v6 RENAME TO views;
   CREATE INDEX views_by_data_source ON views (data_source_id, position);
   `,
+  // v7 (#79): sidebar folders for databases. Deleting a folder moves its
+  // databases back to the top level (ON DELETE SET NULL); it never disconnects them.
+  `
+  CREATE TABLE folders (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    position   INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  ALTER TABLE databases ADD COLUMN folder_id TEXT REFERENCES folders(id) ON DELETE SET NULL;
+  `,
 ];
 
 interface DatabaseRecord {
@@ -125,6 +137,7 @@ interface DatabaseRecord {
   schema: string;
   last_synced_at: string | null;
   changes_checked_at: string | null;
+  folder_id: string | null;
   row_count: number;
 }
 
@@ -170,6 +183,7 @@ export class Store {
       name: r.name,
       lastSyncedAt: r.last_synced_at,
       rowCount: r.row_count,
+      folderId: r.folder_id,
     };
   }
 
@@ -260,6 +274,16 @@ export class Store {
 
   deleteRow(dataSourceId: string, pageId: string): void {
     this.db.prepare(`DELETE FROM rows WHERE data_source_id = ? AND page_id = ?`).run(dataSourceId, pageId);
+  }
+
+  /**
+   * Puts a database in a sidebar folder, or at the top level with null (#79).
+   * Writes the `databases` row only; the caller checks that both exist.
+   * @param id Notion data source ID of a connected database.
+   * @param folderId ID of an existing folder, or null.
+   */
+  setDatabaseFolder(id: string, folderId: string | null): void {
+    this.db.prepare(`UPDATE databases SET folder_id = ? WHERE id = ?`).run(folderId, id);
   }
 
   /** Updates a database's name and schema without touching rows or sync times. */

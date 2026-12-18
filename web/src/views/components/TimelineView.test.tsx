@@ -54,7 +54,7 @@ const gameColumns: Column[] = [
   { id: 'loser', name: 'Loser', type: 'relation', relatedDataSourceId: 'teams' },
 ];
 const games: RowsResponse = {
-  database: { id: 'games', databaseId: 'games', name: 'Games', lastSyncedAt: null, rowCount: 1, schema: { columns: gameColumns } },
+  database: { id: 'games', databaseId: 'games', name: 'Games', lastSyncedAt: null, rowCount: 1, folderId: null, schema: { columns: gameColumns } },
   rows: [
     {
       id: 'g1',

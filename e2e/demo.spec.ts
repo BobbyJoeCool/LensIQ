@@ -16,6 +16,9 @@ test('the demo opens on its first dashboard with a banner, and its dashboards re
   await expect(page.getByRole('heading', { name: 'Roadmap', exact: true })).toBeVisible();
   await expect(page.getByTestId('timeline-bar')).toHaveCount(10); // timeline tile (#69)
   await expect(page.getByTestId('timeline-marker')).toHaveCount(8);
+  // The roadmap databases sit in a sample sidebar folder (#79).
+  const planning = page.getByRole('navigation', { name: 'Main' }).getByRole('group', { name: 'Folder Planning' });
+  await expect(planning.getByRole('link')).toHaveText(['Roadmap Phases', 'Projects', 'Milestones']);
 });
 
 test('visitors can edit, and a reload resets to the sample data', async ({ page }) => {

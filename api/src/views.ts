@@ -154,7 +154,14 @@ const toDashboard = (r: DashboardRecord): Dashboard => ({
   updatedAt: r.updated_at,
 });
 
-function cleanName(name: unknown, what: string): string {
+/**
+ * Trims a view, dashboard or folder name and checks it is 1 to 100 characters.
+ * @param name The name as sent by the client.
+ * @param what What is being named, for the error message (e.g. `view`).
+ * @returns The trimmed name.
+ * @throws AppError 400 `bad_name` when it is empty or too long.
+ */
+export function cleanName(name: unknown, what: string): string {
   const n = typeof name === 'string' ? name.trim() : '';
   if (!n) throw new AppError(400, 'bad_name', `A ${what} needs a name.`);
   if (n.length > 100) throw new AppError(400, 'bad_name', `${what[0]!.toUpperCase()}${what.slice(1)} names can be up to 100 characters.`);

@@ -2,6 +2,10 @@ import type {
   AddDatabaseRequest,
   ApiError,
   CreateDashboardRequest,
+  CreateFolderRequest,
+  Folder,
+  UpdateDatabaseRequest,
+  UpdateFolderRequest,
   CreateRowRequest,
   CreateViewRequest,
   Dashboard,
@@ -96,6 +100,19 @@ export const api = {
   updateDashboard: (id: string, body: UpdateDashboardRequest) =>
     request<Dashboard>(`/api/dashboards/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteDashboard: (id: string) => request<void>(`/api/dashboards/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  /** Sidebar folders in order (#79). */
+  listFolders: () => request<Folder[]>('/api/folders'),
+  /** Adds a sidebar folder at the end. */
+  createFolder: (body: CreateFolderRequest) => request<Folder>('/api/folders', { method: 'POST', body: JSON.stringify(body) }),
+  /** Renames a folder or moves it to a new index. */
+  updateFolder: (id: string, body: UpdateFolderRequest) =>
+    request<Folder>(`/api/folders/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  /** Deletes a folder; its databases move to the top level. */
+  deleteFolder: (id: string) => request<void>(`/api/folders/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** Puts a database in a sidebar folder, or at the top level with null (#79). */
+  moveDatabase: (id: string, body: UpdateDatabaseRequest) =>
+    request<DatabaseDetail>(db(id), { method: 'PATCH', body: JSON.stringify(body) }),
 
   exportAll: () => request<ExportFile>('/api/export'),
   importAll: (file: ExportFile) => request<ImportResult>('/api/import', { method: 'POST', body: JSON.stringify(file) }),

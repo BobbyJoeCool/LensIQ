@@ -25,6 +25,7 @@ const response: RowsResponse = {
   database: {
     id: 'ds1',
     databaseId: 'db1',
+    folderId: null,
     name: 'Job Search',
     lastSyncedAt: new Date().toISOString(),
     rowCount: 1,

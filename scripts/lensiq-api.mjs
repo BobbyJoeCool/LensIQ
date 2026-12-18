@@ -42,9 +42,16 @@ Dashboards
   update-dashboard <id> <json>      Change a dashboard: { name?, tiles?, position? }
   delete-dashboard <id>             Delete a dashboard
 
+Sidebar folders
+  folders                           List folders
+  create-folder <name>              Create a folder
+  update-folder <id> <json>         Change a folder: { name?, position? }
+  delete-folder <id>                Delete a folder (its databases move to the top level)
+  move-database <id> <folderId|none>  Put a database in a folder, or none for the top level
+
 Backup
-  export                            Every view and dashboard as JSON
-  import <json>                     Add views and dashboards from an export
+  export                            Every view, dashboard and folder as JSON
+  import <json>                     Add views, dashboards and folders from an export
 
 Anything else
   request <METHOD> <path> [json]    Any API call, e.g. request GET /api/views
@@ -183,6 +190,20 @@ export function plan(args, io) {
     case 'delete-dashboard':
       need(1, 'a dashboard ID');
       return [{ method: 'DELETE', path: `/api/dashboards/${enc(rest[0])}` }];
+    case 'folders':
+      return [{ method: 'GET', path: '/api/folders' }];
+    case 'create-folder':
+      need(1, 'a folder name');
+      return [{ method: 'POST', path: '/api/folders', body: { name: rest[0] } }];
+    case 'update-folder':
+      need(2, 'a folder ID and JSON changes');
+      return [{ method: 'PATCH', path: `/api/folders/${enc(rest[0])}`, body: json(1) }];
+    case 'delete-folder':
+      need(1, 'a folder ID');
+      return [{ method: 'DELETE', path: `/api/folders/${enc(rest[0])}` }];
+    case 'move-database':
+      need(2, 'a database ID and a folder ID (or none)');
+      return [{ method: 'PATCH', path: `/api/databases/${enc(rest[0])}`, body: { folderId: rest[1] === 'none' ? null : rest[1] } }];
     case 'export':
       return [{ method: 'GET', path: '/api/export' }];
     case 'import':

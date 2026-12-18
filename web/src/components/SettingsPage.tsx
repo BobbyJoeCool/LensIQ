@@ -3,7 +3,22 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { ExportFile, ImportResult } from '@lensiq/shared';
 import { api } from '../api';
 
-/** Backup of views and dashboards (#38, Q24). Row data lives in Notion, so it isn't exported. */
+/**
+ * The sentence shown after an import, e.g. "Imported 2 views, 1 dashboard and 1 folder."
+ * Folders are mentioned only when some were added (#79).
+ * @param r The import result.
+ * @returns The sentence.
+ */
+export function importSummary(r: ImportResult): string {
+  const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
+  const parts = [count(r.viewsCreated, 'view'), count(r.dashboardsCreated, 'dashboard')];
+  if (r.foldersCreated) parts.push(count(r.foldersCreated, 'folder'));
+  const list = `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
+  const skipped = r.viewsSkipped ? `; skipped ${r.viewsSkipped} for databases that aren’t connected` : '';
+  return `Imported ${list}${skipped}.`;
+}
+
+/** Backup of views, dashboards and sidebar folders (#38, Q24, #79). Row data lives in Notion, so it isn't exported. */
 export function SettingsPage() {
   const queryClient = useQueryClient();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -35,6 +50,8 @@ export function SettingsPage() {
       setResult(r);
       void queryClient.invalidateQueries({ queryKey: ['views'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboards'] });
+      void queryClient.invalidateQueries({ queryKey: ['folders'] });
+      void queryClient.invalidateQueries({ queryKey: ['databases'] });
     },
   });
 
@@ -44,7 +61,7 @@ export function SettingsPage() {
       <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
         <h3 className="font-semibold">Back up views and dashboards</h3>
         <p className="text-sm text-slate-600 dark:text-slate-300">
-          Download every view and dashboard as one JSON file. Your rows aren’t in it; they stay in Notion. Importing adds the views and dashboards for databases that are connected here, and never changes or removes existing ones.
+          Download every view, dashboard and sidebar folder as one JSON file. Your rows aren’t in it; they stay in Notion. Importing adds the views, dashboards and folders for databases that are connected here, and never changes or removes existing ones; a database already in a folder stays where it is.
         </p>
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={() => exportAll.mutate()} disabled={exportAll.isPending} className="min-h-11 rounded-lg bg-sky-600 px-4 text-sm font-medium text-white hover:bg-sky-700 disabled:opacity-50">
@@ -68,8 +85,7 @@ export function SettingsPage() {
         </div>
         {result && (
           <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200">
-            Imported {result.viewsCreated} {result.viewsCreated === 1 ? 'view' : 'views'} and {result.dashboardsCreated} {result.dashboardsCreated === 1 ? 'dashboard' : 'dashboards'}
-            {result.viewsSkipped ? `; skipped ${result.viewsSkipped} for databases that aren’t connected` : ''}.
+            {importSummary(result)}
           </p>
         )}
         {(exportAll.isError || importAll.isError) && (

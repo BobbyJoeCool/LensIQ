@@ -8,8 +8,11 @@ export function Popover({
   active = false,
   align = 'left',
   buttonClassName,
+  buttonLabel,
 }: {
   label: ReactNode;
+  /** Accessible name for the button when `label` is only a symbol such as ⋯. */
+  buttonLabel?: string;
   children: (close: () => void) => ReactNode;
   /** Highlights the button (e.g. when filters are set). */
   active?: boolean;
@@ -68,6 +71,7 @@ export function Popover({
         type="button"
         aria-expanded={open}
         aria-controls={id}
+        aria-label={buttonLabel}
         onClick={() => setOpen((o) => !o)}
         className={
           buttonClassName ??
