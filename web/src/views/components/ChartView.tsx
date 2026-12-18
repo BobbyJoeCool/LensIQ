@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -50,21 +50,22 @@ const HORIZONTAL_ROW_PX = 22;
 const HORIZONTAL_LABEL_PX = 104;
 
 /**
- * Tracks an element's width as it resizes.
- * @returns A ref to put on the element, and its width in pixels (0 until measured, or where ResizeObserver is missing).
+ * Tracks an element's width as it resizes. A callback ref, so an element that
+ * appears later (a chart replacing an empty message or a Number tile) is
+ * measured too.
+ * @returns A ref callback to put on the element, and its width in pixels (0 until measured, or where ResizeObserver is missing).
  */
 function useWidth() {
-  const ref = useRef<HTMLDivElement>(null);
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(0);
   useEffect(() => {
-    const el = ref.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     setWidth(el.clientWidth);
     const ro = new ResizeObserver(() => setWidth(el.clientWidth));
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
-  return [ref, width] as const;
+  }, [el]);
+  return [setEl, width] as const;
 }
 
 /**

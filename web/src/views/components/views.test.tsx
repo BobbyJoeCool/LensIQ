@@ -76,6 +76,20 @@ describe('ChartView', () => {
     render(<ChartView columns={columns} rows={rows} config={{ ...chart, chartType: 'bar', x: null }} />);
     expect(screen.getByText(/Choose a property for the x-axis/)).toBeInTheDocument();
   });
+  it('measures a chart that replaces a Number tile, so crowded angled names scroll (#87)', () => {
+    // A narrow chart box, and a ResizeObserver that only needs to exist.
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(120);
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    try {
+      const { rerender } = render(<ChartView columns={columns} rows={rows} config={chart} />);
+      expect(screen.queryByTestId('chart-box')).not.toBeInTheDocument();
+      rerender(<ChartView columns={columns} rows={rows} config={{ ...chart, chartType: 'bar', x: 'city', aggregation: 'count', labelAngle: '90' }} />);
+      expect(screen.getByTestId('chart-box')).toHaveClass('overflow-x-auto');
+    } finally {
+      width.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('FilterMenu', () => {
