@@ -63,9 +63,13 @@ export function BreakoutMenu({ xColumn, columns, rows, breakouts, onChange }: Pr
     <Popover label={label} active={breakouts.length > 0}>
       {() => (
         <div className="space-y-3" aria-label="Break-outs">
-          {!xColumn || choices.length === 0 ? (
-            <p className="text-slate-500">Choose a non-date property for the x-axis to break its categories out.</p>
-          ) : (
+          {(!xColumn || choices.length === 0) && (
+            <p className="text-slate-500">
+              Choose a non-date property for the x-axis to break its categories out.
+              {breakouts.length > 0 ? ' Saved break-outs do nothing on this axis; remove them below if you no longer need them.' : ''}
+            </p>
+          )}
+          {(xColumn && choices.length > 0) || breakouts.length > 0 ? (
             <>
               {breakouts.length === 0 && (
                 <p className="text-slate-500">
@@ -95,6 +99,7 @@ export function BreakoutMenu({ xColumn, columns, rows, breakouts, onChange }: Pr
                   <fieldset key={b.id} className="space-y-2 rounded-md border border-slate-200 p-2 dark:border-slate-700" aria-label={`Break-out ${i + 1}`}>
                     <legend className="sr-only">Break-out {i + 1}</legend>
                     {/* Not a <Field>: that is a <label>, and a label around these checkboxes' own labels would undo each click. */}
+                    {xColumn && choices.length > 0 && (
                     <div>
                       <p className="mb-1 text-xs font-medium text-slate-500">Split these {xColumn.name} values</p>
                       <div className="max-h-40 space-y-0.5 overflow-auto" role="group" aria-label="Categories to split">
@@ -111,6 +116,7 @@ export function BreakoutMenu({ xColumn, columns, rows, breakouts, onChange }: Pr
                         ))}
                       </div>
                     </div>
+                    )}
                     <p className="text-xs text-slate-500">Each row goes into the first part it matches. A part with no conditions takes the rest; rows left over show as “other”.</p>
                     {b.parts.map((p, k) => (
                       <fieldset key={p.id} className="space-y-2 rounded-md bg-slate-50 p-2 dark:bg-slate-800/60" aria-label={`Part ${k + 1}`}>
@@ -153,6 +159,7 @@ export function BreakoutMenu({ xColumn, columns, rows, breakouts, onChange }: Pr
                   </fieldset>
                 );
               })}
+              {xColumn && choices.length > 0 && (
               <button
                 type="button"
                 className={smallButton}
@@ -161,8 +168,9 @@ export function BreakoutMenu({ xColumn, columns, rows, breakouts, onChange }: Pr
               >
                 + Add break-out
               </button>
+              )}
             </>
-          )}
+          ) : null}
         </div>
       )}
     </Popover>

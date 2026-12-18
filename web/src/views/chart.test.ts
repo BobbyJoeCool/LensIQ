@@ -259,6 +259,13 @@ describe('break-outs (#81)', () => {
     expect(none.data.map((p) => p.label)).toEqual(['Applied', 'Interviewing · Remote', 'Offer']);
   });
 
+  it('keeps "· other" when it has rows whose values add up to 0 (Codex review on #83)', () => {
+    const zeroSalaries = rows.map((r) => (r.id === 'b' ? { ...r, cells: { ...r.cells, sal: { kind: 'number' as const, value: 0 } } } : r));
+    const r = chartData(zeroSalaries, columns, { ...base, aggregation: 'sum', y: 'sal', breakouts: [{ id: 'b', categories: ['s1'], parts: [thisWeek] }] }, TODAY);
+    if (r.kind !== 'series') throw new Error('expected series');
+    expect(r.data.map((p) => [p.label, p.value])).toContainEqual(['Applied · other', 0]); // Contoso, salary 0
+  });
+
   it('keeps a part with no rows (unless Hide empty is on), and the first matching part wins', () => {
     const parts = [part('Any'), thisWeek];
     expect(broken({ breakouts: [{ id: 'b', categories: ['s1'], parts }] }).data.map((p) => [p.label, p.value]).slice(0, 2)).toEqual([

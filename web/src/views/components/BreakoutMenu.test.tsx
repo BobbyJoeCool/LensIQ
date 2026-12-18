@@ -11,19 +11,19 @@ import { columns, rows } from '../fixtures';
  * @param x The x-axis column ID.
  * @returns A function reading the latest saved break-outs.
  */
-function renderMenu(x = 'stat') {
-  let latest: ChartBreakout[] = [];
+function renderMenu(x = 'stat', initial: ChartBreakout[] = []) {
+  let latest: ChartBreakout[] = initial;
   /**
    * Holds the break-outs in state.
    * @returns The menu.
    */
   function Host() {
-    const [breakouts, setBreakouts] = useState<ChartBreakout[]>([]);
+    const [breakouts, setBreakouts] = useState<ChartBreakout[]>(initial);
     latest = breakouts;
     return <BreakoutMenu xColumn={columns.find((c) => c.id === x) ?? null} columns={columns} rows={rows} breakouts={breakouts} onChange={setBreakouts} />;
   }
   render(<Host />);
-  fireEvent.click(screen.getByRole('button', { name: 'Break out' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Break out/ }));
   return () => latest;
 }
 
@@ -63,5 +63,14 @@ describe('BreakoutMenu', () => {
   it('asks for a non-date x-axis', () => {
     renderMenu('appl');
     expect(screen.getByText(/non-date property/)).toBeInTheDocument();
+  });
+
+  it('still lists saved break-outs so they can be removed when the axis has nothing to split (Codex review on #83)', () => {
+    const saved = renderMenu('appl', [{ id: 'b', categories: ['s1'], parts: [{ id: 'p', name: 'Recent', filters: [], filterMode: 'and' }] }]);
+    expect(screen.getByText(/Saved break-outs do nothing on this axis/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '+ Add break-out' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Categories to split' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove break-out' }));
+    expect(saved()).toEqual([]);
   });
 });

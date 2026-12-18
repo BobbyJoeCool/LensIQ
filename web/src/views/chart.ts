@@ -458,8 +458,9 @@ export function chartData(rows: Row[], columns: Column[], config: ChartConfig, t
       }
     }
     if (config.hideEmpty || config.chartType === 'pie') data = data.filter((p) => total(p) !== 0);
-    // The "No value" bucket, and a break-out's "other" (#81), only show when they have rows.
-    data = data.filter((p) => (p.key !== NONE_KEY && !p.key.endsWith(`${PART_SEP}${REST_PART}`)) || total(p) !== 0);
+    // The "No value" bucket only shows when it has rows; a break-out's "other" (#81) when any row landed in it, even if its values add up to 0.
+    const hasRows = (key: string) => [...(buckets.get(key)?.values() ?? [])].some((acc) => acc.rows > 0);
+    data = data.filter((p) => (p.key.endsWith(`${PART_SEP}${REST_PART}`) ? hasRows(p.key) : p.key !== NONE_KEY || total(p) !== 0));
     if (config.sortBy === 'value') data = [...data].sort((a, b) => total(b) - total(a));
   } else if (config.cumulative && (config.chartType === 'line' || config.chartType === 'area')) {
     const running = new Map<string, number>();
