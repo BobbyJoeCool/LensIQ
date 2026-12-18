@@ -298,6 +298,33 @@ describe('chart break-outs (#81)', () => {
   });
 });
 
+describe('chart bar limit and label angle (#87)', () => {
+  it('saves a bar limit, hidden Other and a label angle', async () => {
+    const chart = (await createView({ databaseId: DS, name: 'Winners', type: 'chart' })).json<View>();
+    for (const patch of [{ maxBars: 'all', hideOther: true, labelAngle: '45' }, { maxBars: 2, hideOther: false, labelAngle: 'auto' }, { maxBars: 500, labelAngle: '90' }]) {
+      const res = await app.inject({ method: 'PATCH', url: `/api/views/${chart.id}`, payload: { config: { ...chart.config, ...patch } } });
+      expect(res.statusCode).toBe(200);
+      expect(res.json<View>().config).toMatchObject(patch);
+    }
+  });
+
+  it('rejects out-of-range or mistyped values', async () => {
+    const chart = (await createView({ databaseId: DS, name: 'Winners', type: 'chart' })).json<View>();
+    const bad: [string, object][] = [
+      ['limit of one', { maxBars: 1 }],
+      ['limit over the cap', { maxBars: 501 }],
+      ['fractional limit', { maxBars: 2.5 }],
+      ['unknown limit word', { maxBars: 'some' }],
+      ['hideOther not boolean', { hideOther: 'yes' }],
+      ['unknown angle', { labelAngle: '30' }],
+    ];
+    for (const [why, patch] of bad) {
+      const res = await app.inject({ method: 'PATCH', url: `/api/views/${chart.id}`, payload: { config: { ...chart.config, ...patch } } });
+      expect(res.statusCode, why).toBe(400);
+    }
+  });
+});
+
 describe('export and import (#38)', () => {
   it('round-trips views and dashboards, skipping databases that are not connected', async () => {
     const chart = (await createView({ databaseId: DS, name: 'Weekly', type: 'chart' })).json<View>();

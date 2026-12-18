@@ -81,6 +81,7 @@ export function checkConfig(type: ViewType, config: unknown): ViewConfig {
   if (type === 'board' && !Array.isArray(c.cardFields)) fail('cardFields must be a list');
   if (type === 'chart' && !['bar', 'line', 'area', 'pie', 'stat'].includes(c.chartType as string)) fail('unknown chart type');
   if (type === 'chart') checkBreakouts(c.breakouts, fail);
+  if (type === 'chart') checkChartDisplay(c, fail);
   if (type === 'timeline') checkTimeline(c, fail);
   if (JSON.stringify(c).length > MAX_CONFIG_BYTES) fail('too large');
   return c as unknown as ViewConfig;
@@ -90,6 +91,24 @@ const isList = (v: unknown): v is unknown[] => Array.isArray(v);
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const isColumnRef = (v: unknown) => v === null || v === undefined || typeof v === 'string';
 const isBound = (v: unknown) => v === null || v === undefined || (typeof v === 'number' && Number.isFinite(v));
+
+/** Most categories a chart's bar limit (#87) can be set to. */
+export const MAX_BARS_LIMIT = 500;
+
+/**
+ * A chart's bar limit, Other setting and label angle (#87). Each may be missing.
+ * @param c The chart settings sent.
+ * @param fail Throws the 400 error with a reason.
+ * @throws AppError (400) when a value is out of range or of the wrong type.
+ */
+function checkChartDisplay(c: Record<string, unknown>, fail: (why: string) => never): void {
+  const m = c.maxBars;
+  if (m !== undefined && m !== null && m !== 'all' && !(typeof m === 'number' && Number.isInteger(m) && m >= 2 && m <= MAX_BARS_LIMIT)) {
+    fail(`maxBars must be "all" or a whole number from 2 to ${MAX_BARS_LIMIT}`);
+  }
+  if (c.hideOther !== undefined && typeof c.hideOther !== 'boolean') fail('hideOther must be true or false');
+  if (c.labelAngle !== undefined && !['auto', 'flat', '45', '90'].includes(c.labelAngle as string)) fail('labelAngle must be "auto", "flat", "45" or "90"');
+}
 
 /** Most break-outs one chart can have, and most parts in one break-out (#81). */
 export const MAX_BREAKOUTS = 10;

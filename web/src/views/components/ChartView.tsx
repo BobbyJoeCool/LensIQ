@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -19,7 +19,7 @@ import {
 } from 'recharts';
 import type { ChartConfig, Column, Row } from '@lensiq/shared';
 import { formatNumber } from '../../format';
-import { TOTAL_KEY, chartData, effectiveLabels, labelBase, valueLabel, type ChartResult, type ValueLabels } from '../chart';
+import { TOTAL_KEY, categoryAxis, chartData, effectiveLabels, fitLabel, labelBase, valueLabel, type CategoryAxis, type ChartResult, type ValueLabels } from '../chart';
 
 interface Props {
   columns: Column[];
@@ -44,9 +44,40 @@ interface Labels {
   fmt: (n: number) => string;
 }
 
-/** Draws a chart from chartData(); every rule about the data lives there. */
+/** Rows of a sideways bar chart get at least this much height each, so every name is listed (#87). */
+const HORIZONTAL_ROW_PX = 22;
+/** Longest a name on a sideways bar chart's axis is drawn, in pixels. */
+const HORIZONTAL_LABEL_PX = 104;
+
+/**
+ * Tracks an element's width as it resizes.
+ * @returns A ref to put on the element, and its width in pixels (0 until measured, or where ResizeObserver is missing).
+ */
+function useWidth() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    setWidth(el.clientWidth);
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
+
+/**
+ * Draws a chart from chartData(); every rule about the data lives there.
+ * @param props.columns The database's columns.
+ * @param props.rows The rows to chart (already filtered by the view).
+ * @param props.config The chart's settings.
+ * @param props.compact True inside a dashboard tile.
+ * @returns The chart, its total, legend and the "Show data" table.
+ */
 export function ChartView({ columns, rows, config, compact }: Props) {
   const [showTable, setShowTable] = useState(false);
+  const [boxRef, boxWidth] = useWidth();
   const result = chartData(rows, columns, config);
   const yCol = config.aggregation !== 'count' ? columns.find((c) => c.id === config.y) : undefined;
   const fmt = (n: number) => (yCol ? formatNumber(Math.round(n * 100) / 100, yCol.numberFormat) : new Intl.NumberFormat().format(Math.round(n * 100) / 100));
@@ -73,6 +104,12 @@ export function ChartView({ columns, rows, config, compact }: Props) {
 
   const labels: Labels = { mode: effectiveLabels(config), base: labelBase(result), fmt };
   const showTotal = !!config.showTotal && result.total !== null;
+  // Category names (#87): every one is drawn, flat or angled, on a vertical bar, line or area chart.
+  const horizontalBars = config.chartType === 'bar' && config.horizontal;
+  const axis = !result.xIsTime && config.chartType !== 'pie' && !horizontalBars ? categoryAxis(result.data.map((p) => p.label), boxWidth, config.labelAngle) : null;
+  const scrollWidth = axis && axis.minWidth > boxWidth && boxWidth > 0 ? axis.minWidth : null;
+  // A sideways bar chart grows so each name gets a row (#87).
+  const rowsHeight = horizontalBars && !result.xIsTime ? result.data.length * HORIZONTAL_ROW_PX + 60 : 0;
   return (
     <figure className={`flex flex-col rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900 ${fill}`}>
       {showTotal && (config.chartType === 'line' || config.chartType === 'area') && (
@@ -80,10 +117,19 @@ export function ChartView({ columns, rows, config, compact }: Props) {
           Total: <span className="font-semibold tabular-nums text-slate-900 dark:text-slate-100">{fmt(result.total!)}</span>
         </p>
       )}
-      <div className={`relative ${compact ? 'h-60 md:h-auto md:min-h-40 md:flex-1' : 'h-[360px]'}`} role="img" aria-label={describe(result, config)}>
-        <ResponsiveContainer width="100%" height="100%">
-          {renderChart(result, config, fmt, labels)}
-        </ResponsiveContainer>
+      <div
+        ref={boxRef}
+        className={`relative ${compact ? 'h-60 md:h-auto md:min-h-40 md:flex-1' : 'h-[360px]'} ${scrollWidth ? 'overflow-x-auto overflow-y-hidden' : ''}`}
+        style={rowsHeight > 360 ? (compact ? { minHeight: rowsHeight } : { height: rowsHeight }) : undefined}
+        role="img"
+        aria-label={describe(result, config)}
+        data-testid="chart-box"
+      >
+        <div style={{ width: scrollWidth ?? '100%', height: '100%' }}>
+          <ResponsiveContainer width="100%" height="100%">
+            {renderChart(result, config, fmt, labels, axis)}
+          </ResponsiveContainer>
+        </div>
         {showTotal && config.chartType === 'pie' && (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center" data-testid="chart-total">
             <span className="text-2xl font-semibold tabular-nums">{fmt(result.total!)}</span>
@@ -102,6 +148,12 @@ export function ChartView({ columns, rows, config, compact }: Props) {
   );
 }
 
+/**
+ * The chart's screen-reader description.
+ * @param result The chart data.
+ * @param config The chart's settings.
+ * @returns A sentence naming the chart type and its size.
+ */
 function describe(result: Extract<ChartResult, { kind: 'series' }>, config: ChartConfig): string {
   const kind = { bar: 'Bar chart', line: 'Line chart', area: 'Area chart', pie: 'Donut chart', stat: 'Number' }[config.chartType];
   return `${kind} with ${result.data.length} categories and ${result.series.length} ${result.series.length === 1 ? 'series' : 'series'}. Use “Show data” for the values.`;
@@ -129,7 +181,48 @@ function barLabel(labels: Labels, inside: boolean, horizontal: boolean, keys: st
   };
 }
 
-function renderChart(result: Extract<ChartResult, { kind: 'series' }>, config: ChartConfig, fmt: (n: number) => string, labels: Labels) {
+/**
+ * The x-axis tick for category names (#87): flat and centered, or turned 45°
+ * or 90° and ending at the tick; cut with "…" when too long (the full name is
+ * its tooltip). The Total bar's name is bold.
+ * @param axis The axis layout from categoryAxis().
+ * @param keys The data point keys, to find the Total bar.
+ * @returns A Recharts tick renderer.
+ */
+function categoryTick(axis: CategoryAxis, keys: string[]) {
+  return function CategoryTick(props: { x?: number | string; y?: number | string; payload?: { value?: string; index?: number } }) {
+    const name = String(props.payload?.value ?? '');
+    const bold = keys[props.payload?.index ?? -1] === TOTAL_KEY;
+    const text = fitLabel(name, axis.maxLabelPx);
+    const style = { fill: 'var(--chart-axis)', fontSize: 12, fontWeight: bold ? 700 : 400 };
+    return (
+      <g transform={`translate(${Number(props.x)},${Number(props.y)})`} className="chart-category-label">
+        {axis.angle === 0 ? (
+          <text x={0} y={0} dy={12} textAnchor="middle" {...style}>
+            {text}
+            {text !== name && <title>{name}</title>}
+          </text>
+        ) : (
+          <text x={0} y={4} textAnchor="end" dominantBaseline="central" transform={`rotate(-${axis.angle})`} {...style}>
+            {text}
+            {text !== name && <title>{name}</title>}
+          </text>
+        )}
+      </g>
+    );
+  };
+}
+
+/**
+ * The Recharts chart for a series result: donut, line, area or bar.
+ * @param result The chart data.
+ * @param config The chart's settings.
+ * @param fmt Formats a value for axes and tooltips.
+ * @param labels Value label settings (#56).
+ * @param axis Category name layout (#87), or null for a date axis, a donut or sideways bars.
+ * @returns The chart element.
+ */
+function renderChart(result: Extract<ChartResult, { kind: 'series' }>, config: ChartConfig, fmt: (n: number) => string, labels: Labels, axis: CategoryAxis | null) {
   const { data, series, categoryColors } = result;
   const multi = series.length > 1;
   const tooltip = (
@@ -192,7 +285,11 @@ function renderChart(result: Extract<ChartResult, { kind: 'series' }>, config: C
     return (
       <Chart data={data} margin={{ top: pointLabels ? 20 : 8, right: 12, bottom: 4, left: 4 }}>
         {grid}
-        <XAxis dataKey="label" tick={axisTick} tickLine={false} axisLine={{ stroke: 'var(--chart-grid)' }} minTickGap={16} />
+        {axis ? (
+          <XAxis dataKey="label" tick={categoryTick(axis, data.map((p) => p.key))} interval={0} height={axis.height} tickLine={false} axisLine={{ stroke: 'var(--chart-grid)' }} />
+        ) : (
+          <XAxis dataKey="label" tick={axisTick} tickLine={false} axisLine={{ stroke: 'var(--chart-grid)' }} minTickGap={16} />
+        )}
         <YAxis tick={axisTick} tickLine={false} axisLine={false} tickFormatter={(v) => fmt(Number(v))} width={64} allowDecimals={allowDecimals} />
         {tooltip}
         {legend}
@@ -225,7 +322,8 @@ function renderChart(result: Extract<ChartResult, { kind: 'series' }>, config: C
     const isTotal = keys[props.payload?.index ?? -1] === TOTAL_KEY;
     return (
       <text x={Number(props.x)} y={Number(props.y)} dy={horizontal ? 4 : 12} textAnchor={horizontal ? 'end' : 'middle'} fill="var(--chart-axis)" fontSize={12} fontWeight={isTotal ? 700 : 400}>
-        {props.payload?.value}
+        {horizontal ? fitLabel(String(props.payload?.value ?? ''), HORIZONTAL_LABEL_PX) : props.payload?.value}
+        {horizontal && fitLabel(String(props.payload?.value ?? ''), HORIZONTAL_LABEL_PX) !== props.payload?.value && <title>{props.payload?.value}</title>}
       </text>
     );
   };
@@ -241,11 +339,15 @@ function renderChart(result: Extract<ChartResult, { kind: 'series' }>, config: C
       {horizontal ? (
         <>
           <XAxis type="number" tick={axisTick} tickLine={false} axisLine={false} tickFormatter={(v) => fmt(Number(v))} allowDecimals={allowDecimals} />
-          <YAxis type="category" dataKey="label" tick={hasTotal ? totalTick : axisTick} interval={hasTotal ? 0 : undefined} tickLine={false} axisLine={{ stroke: 'var(--chart-grid)' }} width={110} />
+          <YAxis type="category" dataKey="label" tick={totalTick} interval={hasTotal || !result.xIsTime ? 0 : undefined} tickLine={false} axisLine={{ stroke: 'var(--chart-grid)' }} width={110} />
         </>
       ) : (
         <>
-          <XAxis dataKey="label" tick={hasTotal ? totalTick : axisTick} tickLine={false} axisLine={{ stroke: 'var(--chart-grid)' }} interval={hasTotal && !result.xIsTime ? 0 : 'preserveStartEnd'} minTickGap={8} />
+          {axis ? (
+            <XAxis dataKey="label" tick={categoryTick(axis, keys)} interval={0} height={axis.height} tickLine={false} axisLine={{ stroke: 'var(--chart-grid)' }} />
+          ) : (
+            <XAxis dataKey="label" tick={hasTotal ? totalTick : axisTick} tickLine={false} axisLine={{ stroke: 'var(--chart-grid)' }} interval={hasTotal && !result.xIsTime ? 0 : 'preserveStartEnd'} minTickGap={8} />
+          )}
           <YAxis tick={axisTick} tickLine={false} axisLine={false} tickFormatter={(v) => fmt(Number(v))} width={64} allowDecimals={allowDecimals} />
         </>
       )}
@@ -265,6 +367,12 @@ function renderChart(result: Extract<ChartResult, { kind: 'series' }>, config: C
   );
 }
 
+/**
+ * A donut's legend: each slice's name, value and share.
+ * @param props.result The chart data.
+ * @param props.fmt Formats a value.
+ * @returns The legend list.
+ */
 function PieLegend({ result, fmt }: { result: Extract<ChartResult, { kind: 'series' }>; fmt: (n: number) => string }) {
   const total = result.data.reduce((s, p) => s + Number(p.value), 0);
   return (
@@ -282,6 +390,12 @@ function PieLegend({ result, fmt }: { result: Extract<ChartResult, { kind: 'seri
   );
 }
 
+/**
+ * The chart's values as a table, behind "Show data".
+ * @param props.result The chart data.
+ * @param props.fmt Formats a value.
+ * @returns The table.
+ */
 function DataTable({ result, fmt }: { result: Extract<ChartResult, { kind: 'series' }>; fmt: (n: number) => string }) {
   return (
     <div className="mt-2 max-h-64 overflow-auto">

@@ -372,7 +372,29 @@ export interface ChartConfig extends ViewConfigBase {
    * Bar and donut charts with a non-date x-axis. Missing means none.
    */
   breakouts?: ChartBreakout[];
+  /**
+   * Most categories on a non-date x-axis (#87), counting the Other bar when
+   * it's shown: a whole number from 2, or 'all'. Missing means automatic:
+   * 20 for text, number and similar properties, no limit for selects and
+   * checkboxes. A broken-out category (#81) counts once.
+   */
+  maxBars?: number | 'all';
+  /**
+   * Categories past `maxBars` (#87): combined into an "Other" bar (missing or
+   * false) or left out (true). Average, minimum and maximum always leave them
+   * out, since those can't be combined.
+   */
+  hideOther?: boolean;
+  /**
+   * Category names under vertical bar, line and area charts with a non-date
+   * x-axis (#87). Missing or 'auto' stays flat when the names fit and tilts
+   * them 45° when they don't. Every name is shown at every setting.
+   */
+  labelAngle?: ChartLabelAngle;
 }
+
+/** How category names are written under the bars (#87). */
+export type ChartLabelAngle = 'auto' | 'flat' | '45' | '90';
 
 /**
  * One part of a break-out (#81): a named bar holding the category's rows that

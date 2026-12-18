@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { ChartBreakoutPart, ChartConfig } from '@lensiq/shared';
-import { REST_PART, TOTAL_COLOR, TOTAL_KEY, assignColors, breakoutPartOf, bucketOf, chartData, effectiveLabels, formatPercent, labelBase, labelModes, seriesColor, valueLabel } from './chart';
+import type { ChartBreakoutPart, ChartConfig, Row } from '@lensiq/shared';
+import { AXIS_CHAR_PX, MAX_AXIS_LABEL_PX, OTHER_KEY, REST_PART, TOTAL_COLOR, TOTAL_KEY, assignColors, barLimit, categoryAxis, fitLabel, breakoutPartOf, bucketOf, chartData, effectiveLabels, formatPercent, labelBase, labelModes, seriesColor, valueLabel } from './chart';
 import { columns, rows } from './fixtures';
 
 const base: ChartConfig = {
@@ -325,5 +325,106 @@ describe('breakoutPartOf (#81)', () => {
   it('skips incomplete conditions and conditions on deleted columns', () => {
     const parts: ChartBreakoutPart[] = [{ id: 'p', name: 'P', filterMode: 'and', filters: [{ id: 'a', columnId: 'gone', op: 'checked' }, { id: 'b', columnId: 'sal', op: 'gt' }] }];
     expect(breakoutPartOf(row, parts, ids)).toBe('p');
+  });
+});
+
+describe('bar limit (#87)', () => {
+  /** Rows with city "Team 1" once, "Team 2" twice, ... up to `n` cities: Team n is the largest. */
+  const teams = (n: number): Row[] =>
+    Array.from({ length: n }, (_, i) => i + 1).flatMap((t) =>
+      Array.from({ length: t }, (_, j) => ({ id: `${t}-${j}`, url: '', lastEditedTime: '', cells: { city: { kind: 'text' as const, value: `Team ${t}` }, sal: { kind: 'number' as const, value: 1 } } })),
+    );
+  const limited = (n: number, c: Partial<ChartConfig>) => {
+    const r = chartData(teams(n), columns, { ...base, x: 'city', ...c });
+    if (r.kind !== 'series') throw new Error('expected series');
+    return r.data;
+  };
+
+  it('is 20 for text and unlimited for selects by default; a number or All overrides it', () => {
+    expect(barLimit(base, 'text')).toBe(20);
+    expect(barLimit(base, 'select')).toBeNull();
+    expect(barLimit(base, 'checkbox')).toBeNull();
+    expect(barLimit({ ...base, maxBars: 5 }, 'select')).toBe(5);
+    expect(barLimit({ ...base, maxBars: 'all' }, 'text')).toBeNull();
+  });
+
+  it('keeps the 19 largest text categories and combines the rest into Other by default', () => {
+    const data = limited(43, {});
+    expect(data).toHaveLength(20);
+    expect(data.at(-1)).toMatchObject({ key: OTHER_KEY, label: 'Other', value: (24 * 25) / 2 }); // Teams 1..24
+    expect(data.some((p) => p.label === 'Team 43')).toBe(true);
+    expect(data.some((p) => p.label === 'Team 24')).toBe(false);
+  });
+
+  it('shows every category with All, and no Other', () => {
+    const data = limited(43, { maxBars: 'all' });
+    expect(data).toHaveLength(43);
+    expect(data.some((p) => p.key === OTHER_KEY)).toBe(false);
+  });
+
+  it('leaves the rest out when Other is hidden, keeping the full limit', () => {
+    const data = limited(43, { maxBars: 10, hideOther: true });
+    expect(data.map((p) => p.label).sort()).toEqual(Array.from({ length: 10 }, (_, i) => `Team ${34 + i}`).sort());
+  });
+
+  it('counts the Other bar in the limit, and keeps it last when sorted by value', () => {
+    const data = limited(43, { maxBars: 10, sortBy: 'value' });
+    expect(data).toHaveLength(10);
+    expect(data[0]!.label).toBe('Team 43');
+    expect(data.at(-1)!.key).toBe(OTHER_KEY); // Other is the biggest (Teams 1..34) but stays last
+  });
+
+  it('leaves the rest out for averages, which cannot be combined', () => {
+    const data = limited(30, { aggregation: 'avg', y: 'sal' });
+    expect(data).toHaveLength(20);
+    expect(data.some((p) => p.key === OTHER_KEY)).toBe(false);
+  });
+
+  it('does not touch a chart within its limit, and limits a select when asked', () => {
+    expect(limited(5, {})).toHaveLength(5);
+    const r = series({ maxBars: 2, hideOther: true }); // Applied 2, Interviewing 1, Offer 1
+    expect(r.data.map((p) => p.label)).toEqual(['Applied', 'Interviewing']); // ties keep the earlier category
+  });
+
+  it('keeps or drops a broken-out category whole (#81)', () => {
+    const part = (id: string, value: string): ChartBreakoutPart => ({ id, name: id, filterMode: 'and', filters: [{ id, columnId: 'title', op: 'contains', value }] });
+    const r = series({ maxBars: 2, hideOther: true, breakouts: [{ id: 'b', categories: ['s1'], parts: [part('x', 'Contoso'), part('y', 'Fabrikam')] }] });
+    expect(r.data.map((p) => p.label)).toEqual(['Applied · x', 'Applied · y', 'Interviewing']);
+  });
+});
+
+describe('categoryAxis (#87)', () => {
+  const names = Array.from({ length: 43 }, (_, i) => `Team number ${i}`); // 14 characters
+
+  it('stays flat when the names fit and tilts 45° when they do not', () => {
+    expect(categoryAxis(['A', 'B'], 600, undefined)).toMatchObject({ angle: 0, minWidth: 0 });
+    const tilted = categoryAxis(names, 1000, 'auto');
+    expect(tilted.angle).toBe(45);
+    expect(tilted.height).toBe(Math.round(14 * AXIS_CHAR_PX * Math.SQRT1_2 + 18));
+  });
+
+  it('stays flat before the chart is measured', () => {
+    expect(categoryAxis(names, 0, 'auto').angle).toBe(0);
+  });
+
+  it('follows a fixed setting and gives each angled name a minimum room', () => {
+    expect(categoryAxis(['A'], 600, '90')).toMatchObject({ angle: 90, height: AXIS_CHAR_PX + 14 });
+    expect(categoryAxis(names, 300, '45').minWidth).toBe(43 * 20 + 84);
+    expect(categoryAxis(names, 300, '90').minWidth).toBe(43 * 16 + 84);
+    expect(categoryAxis(names, 1000, 'flat')).toMatchObject({ angle: 0, minWidth: 0 });
+  });
+
+  it('caps the room long names take', () => {
+    const axis = categoryAxis(['x'.repeat(100)], 400, '90');
+    expect(axis.height).toBe(MAX_AXIS_LABEL_PX + 14);
+    expect(axis.maxLabelPx).toBe(MAX_AXIS_LABEL_PX);
+  });
+});
+
+describe('fitLabel (#87)', () => {
+  it('keeps a name that fits and cuts one that does not', () => {
+    expect(fitLabel('Packers', 100)).toBe('Packers');
+    expect(fitLabel('Providence Steam Roller', 70)).toBe('Providenc…');
+    expect(fitLabel('Anything', 0)).toBe('A…');
   });
 });

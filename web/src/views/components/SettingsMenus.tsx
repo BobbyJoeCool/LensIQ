@@ -105,6 +105,20 @@ const CHART_TYPES: { value: ChartType; label: string }[] = [
   { value: 'stat', label: 'Number' },
 ];
 
+/** Bar limits offered in the chart settings (#87). */
+const BAR_LIMITS = [2, 3, 5, 10, 15, 20, 25, 30, 40, 50, 75, 100];
+
+/**
+ * Choices for a chart's Max bars setting (#87): Auto, fixed limits and All,
+ * plus the saved limit when it isn't one of them (set through the API).
+ * @param saved The chart's saved `maxBars`.
+ * @returns The select's options; values are 'auto', 'all' or a number as text.
+ */
+function barLimitOptions(saved: ChartConfig['maxBars']): { value: string; label: string }[] {
+  const limits = typeof saved === 'number' && !BAR_LIMITS.includes(saved) ? [...BAR_LIMITS, saved].sort((a, b) => a - b) : BAR_LIMITS;
+  return [{ value: 'auto', label: 'Auto' }, ...limits.map((n) => ({ value: String(n), label: String(n) })), { value: 'all', label: 'All' }];
+}
+
 /** Chart: type, axes, aggregation, split and display options (Q17). */
 export function ChartSettings({ columns, rows, config, onChange }: { columns: Column[]; rows: Row[]; config: ChartConfig; onChange: (c: ChartConfig) => void }) {
   const kinds = new Map(columns.map((c) => [c.id, columnKind(c, rows)]));
@@ -200,6 +214,27 @@ export function ChartSettings({ columns, rows, config, onChange }: { columns: Co
               onChange={(v) => set({ sortBy: v ?? 'x' })}
             />
           )}
+          {t !== 'stat' && !xIsDate && config.x && (
+            <SelectField
+              label="Max bars"
+              value={config.maxBars === undefined ? 'auto' : String(config.maxBars)}
+              options={barLimitOptions(config.maxBars)}
+              onChange={(v) => set({ maxBars: !v || v === 'auto' ? undefined : v === 'all' ? 'all' : Number(v) })}
+            />
+          )}
+          {((t === 'bar' && !config.horizontal) || t === 'line' || t === 'area') && !xIsDate && config.x && (
+            <SelectField
+              label="Label angle"
+              value={config.labelAngle ?? 'auto'}
+              options={[
+                { value: 'auto', label: 'Auto' },
+                { value: 'flat', label: 'Flat' },
+                { value: '45', label: '45°' },
+                { value: '90', label: '90° (vertical)' },
+              ]}
+              onChange={(v) => set({ labelAngle: v ?? 'auto' })}
+            />
+          )}
           {t !== 'stat' && (
             <SelectField
               label="Show values"
@@ -214,6 +249,9 @@ export function ChartSettings({ columns, rows, config, onChange }: { columns: Co
             {(t === 'bar' || t === 'area') && config.splitBy && <Toggle label="Stacked" checked={config.stacked} onChange={(stacked) => set({ stacked })} />}
             {(t === 'line' || t === 'area') && xIsDate && <Toggle label="Cumulative" checked={config.cumulative} onChange={(cumulative) => set({ cumulative })} />}
             {t === 'bar' && !xIsDate && <Toggle label="Hide empty" checked={config.hideEmpty} onChange={(hideEmpty) => set({ hideEmpty })} />}
+            {t !== 'stat' && !xIsDate && config.x && config.maxBars !== 'all' && isAdditive(config) && (
+              <Toggle label="Other bar" checked={!config.hideOther} onChange={(on) => set({ hideOther: !on })} />
+            )}
           </div>
         </div>
       )}

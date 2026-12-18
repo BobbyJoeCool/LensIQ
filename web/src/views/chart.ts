@@ -2,7 +2,7 @@
  * Turns rows plus chart settings into plot-ready data. Pure, so every chart
  * rule is unit-tested here; the chart components only draw the result.
  */
-import type { ChartBreakout, ChartBreakoutPart, ChartConfig, Column, NotionColor, Row, SelectOption } from '@lensiq/shared';
+import type { ChartBreakout, ChartBreakoutPart, ChartConfig, ChartLabelAngle, Column, NotionColor, Row, SelectOption } from '@lensiq/shared';
 import { addDays, cellDay, cellNumber, cellText, columnKind, dayOf, isComplete, isEmptyCell, matches } from './query';
 
 /**
@@ -195,6 +195,51 @@ function nextBucket(key: string, grouping: ChartConfig['dateGrouping']): string 
 
 const MAX_BUCKETS = 400;
 const MAX_TEXT_CATEGORIES = 20;
+
+/**
+ * The most categories a chart shows on a non-date x-axis (#87), counting the
+ * Other bar when there is one.
+ * @param config The chart settings: `maxBars` is a number, 'all' or missing (automatic).
+ * @param xKind The x-axis column's kind.
+ * @returns The limit, or null for no limit. Automatic is 20 for text-like
+ *   properties and no limit for selects and checkboxes, whose options are a fixed list.
+ */
+export function barLimit(config: ChartConfig, xKind: ReturnType<typeof columnKind>): number | null {
+  if (config.maxBars === 'all') return null;
+  if (typeof config.maxBars === 'number' && config.maxBars >= 2) return Math.floor(config.maxBars);
+  return xKind === 'select' || xKind === 'multi' || xKind === 'checkbox' ? null : MAX_TEXT_CATEGORIES;
+}
+
+type Point = Record<string, number | string> & { key: string; label: string };
+
+/**
+ * Applies a bar limit (#87): keeps the categories with the largest totals and
+ * combines the rest into an "Other" bar, or leaves them out when `hideOther`
+ * is set or the aggregation can't be combined (average, minimum, maximum).
+ * A broken-out category (#81) counts once and keeps or loses all its parts.
+ * Kept categories stay in their order; ties keep the earlier category.
+ * @param data The chart points, one per category or break-out part.
+ * @param total A point's value summed over every series.
+ * @param series The chart's series, whose values the Other bar adds up.
+ * @param config The chart settings.
+ * @param limit The most categories to show, or null for no limit.
+ * @returns The limited points, with the Other bar last when there is one.
+ */
+function limitCategories(data: Point[], total: (p: Point) => number, series: { key: string }[], config: ChartConfig, limit: number | null): Point[] {
+  if (limit === null) return data;
+  const totals = new Map<string, number>();
+  for (const p of data) totals.set(parentCategory(p.key), (totals.get(parentCategory(p.key)) ?? 0) + total(p));
+  if (totals.size <= limit) return data;
+  const combine = !config.hideOther && (config.aggregation === 'count' || config.aggregation === 'sum');
+  const ranked = [...totals].sort((a, b) => b[1] - a[1]);
+  const keep = new Set(ranked.slice(0, combine ? limit - 1 : limit).map(([k]) => k));
+  const kept = data.filter((p) => keep.has(parentCategory(p.key)));
+  if (!combine) return kept;
+  const rest = data.filter((p) => !keep.has(parentCategory(p.key)));
+  const other: Point = { key: OTHER_KEY, label: 'Other' };
+  for (const s of series) other[s.key] = rest.reduce((sum, p) => sum + (Number(p[s.key]) || 0), 0);
+  return [...kept, other];
+}
 
 /** Categories a row falls into on a given column (several for multi-select). */
 function keysFor(row: Row, column: Column, kind: ReturnType<typeof columnKind>, grouping: ChartConfig['dateGrouping']): string[] {
@@ -443,25 +488,13 @@ export function chartData(rows: Row[], columns: Column[], config: ChartConfig, t
   const total = (p: Record<string, number | string>) => series.reduce((sum, s) => sum + (Number(p[s.key]) || 0), 0);
 
   if (!xIsTime) {
-    // Too many free-text categories: keep the biggest, fold the rest.
-    if (xKind !== 'select' && xKind !== 'multi' && xKind !== 'checkbox' && data.length > MAX_TEXT_CATEGORIES) {
-      const ranked = [...data].sort((a, b) => total(b) - total(a));
-      const keep = new Set(ranked.slice(0, MAX_TEXT_CATEGORIES - 1).map((p) => p.key));
-      const rest = data.filter((p) => !keep.has(p.key));
-      const other: Record<string, number | string> & { key: string; label: string } = { key: OTHER_KEY, label: 'Other' };
-      // Only additive aggregations can be folded honestly; others drop the tail.
-      if (config.aggregation === 'count' || config.aggregation === 'sum') {
-        for (const s of series) other[s.key] = rest.reduce((sum, p) => sum + (Number(p[s.key]) || 0), 0);
-        data = [...data.filter((p) => keep.has(p.key)), other];
-      } else {
-        data = data.filter((p) => keep.has(p.key));
-      }
-    }
     if (config.hideEmpty || config.chartType === 'pie') data = data.filter((p) => total(p) !== 0);
     // The "No value" bucket only shows when it has rows; a break-out's "other" (#81) when any row landed in it, even if its values add up to 0.
     const hasRows = (key: string) => [...(buckets.get(key)?.values() ?? [])].some((acc) => acc.rows > 0);
     data = data.filter((p) => (p.key.endsWith(`${PART_SEP}${REST_PART}`) ? hasRows(p.key) : p.key !== NONE_KEY || total(p) !== 0));
-    if (config.sortBy === 'value') data = [...data].sort((a, b) => total(b) - total(a));
+    data = limitCategories(data, total, series, config, barLimit(config, xKind));
+    // Largest first; the Other bar stays last.
+    if (config.sortBy === 'value') data = [...data].sort((a, b) => Number(a.key === OTHER_KEY) - Number(b.key === OTHER_KEY) || total(b) - total(a));
   } else if (config.cumulative && (config.chartType === 'line' || config.chartType === 'area')) {
     const running = new Map<string, number>();
     data = data.map((p) => {
@@ -541,4 +574,64 @@ export function valueLabel(value: number, mode: ValueLabels, base: number, fmt: 
   if (mode === 'value' || isTotal) return fmt(value);
   if (mode === 'percent') return formatPercent(value, base);
   return `${fmt(value)} (${formatPercent(value, base)})`;
+}
+
+// ---------------------------------------------------------------------------
+// Category axis layout (#87)
+// ---------------------------------------------------------------------------
+
+/** Rough width of one character of a 12px axis label. */
+export const AXIS_CHAR_PX = 7;
+/** Longest an angled axis label gets before it's cut with an ellipsis. */
+export const MAX_AXIS_LABEL_PX = 160;
+/** Room the y-axis and margins take from the chart's width. */
+const AXIS_GUTTER_PX = 84;
+/** Narrowest room per category for angled labels; past it the chart scrolls sideways. */
+const MIN_SLOT_PX = { 45: 20, 90: 16 } as const;
+
+/** How the category names under a chart are laid out (#87). */
+export interface CategoryAxis {
+  /** Degrees the names are turned: 0 (flat), 45 or 90. */
+  angle: 0 | 45 | 90;
+  /** Height the axis needs below the plot, in pixels. */
+  height: number;
+  /** Narrowest the chart can be before it scrolls sideways; 0 for no minimum. */
+  minWidth: number;
+  /** Longest a name can be drawn, in pixels; longer names end in "…". */
+  maxLabelPx: number;
+}
+
+/**
+ * Lays out the category names under a vertical bar, line or area chart (#87).
+ * Every name is drawn. Auto stays flat when the longest name fits its
+ * category's room and turns names 45° when it doesn't; angled names get a
+ * minimum room each, so a crowded chart scrolls sideways instead of overlapping.
+ * @param labels The category names, in order.
+ * @param width The chart's width in pixels; 0 when not yet measured (auto then stays flat).
+ * @param setting The chart's label angle setting; missing means auto.
+ * @returns The angle, axis height, minimum chart width and longest name to draw.
+ */
+export function categoryAxis(labels: string[], width: number, setting: ChartLabelAngle | undefined): CategoryAxis {
+  const n = Math.max(1, labels.length);
+  const slot = Math.max(0, width - AXIS_GUTTER_PX) / n;
+  const longest = Math.min(MAX_AXIS_LABEL_PX, Math.max(0, ...labels.map((l) => l.length * AXIS_CHAR_PX)));
+  const angle: CategoryAxis['angle'] = setting === '45' ? 45 : setting === '90' ? 90 : setting === 'flat' ? 0 : width === 0 || longest + 8 <= slot ? 0 : 45;
+  if (angle === 0) return { angle, height: 30, minWidth: 0, maxLabelPx: width === 0 ? MAX_AXIS_LABEL_PX : Math.max(3 * AXIS_CHAR_PX, slot - 6) };
+  return {
+    angle,
+    height: Math.round(angle === 45 ? longest * Math.SQRT1_2 + 18 : longest + 14),
+    minWidth: n * MIN_SLOT_PX[angle] + AXIS_GUTTER_PX,
+    maxLabelPx: MAX_AXIS_LABEL_PX,
+  };
+}
+
+/**
+ * Shortens a label to fit a width, ending it in "…" when cut.
+ * @param text The label.
+ * @param maxPx The most room it may take, in pixels.
+ * @returns The label, whole or cut.
+ */
+export function fitLabel(text: string, maxPx: number): string {
+  if (text.length * AXIS_CHAR_PX <= maxPx) return text;
+  return `${text.slice(0, Math.max(1, Math.floor(maxPx / AXIS_CHAR_PX) - 1))}…`;
 }
